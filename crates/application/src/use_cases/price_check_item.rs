@@ -145,7 +145,10 @@ impl PriceCheckItem {
     ) -> Result<PriceCheckOutput, AppError> {
         let league = League::new(settings.league.clone(), settings.game);
         let item = self.parser.parse(league.game, text)?;
-        let filters = filters.unwrap_or_else(|| SearchFilters::defaults_for(&item, settings));
+        let filters = match filters {
+            Some(filters) => filters.realigned_to(&item),
+            None => SearchFilters::defaults_for(&item, settings),
+        };
 
         // A arte da base corre junto (raros/mágicos/normais): só é usada se nada melhor aparecer.
         let wants_base_icon = matches!(item.rarity, Rarity::Rare | Rarity::Magic | Rarity::Normal);

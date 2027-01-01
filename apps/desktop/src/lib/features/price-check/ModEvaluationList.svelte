@@ -3,12 +3,13 @@
   import { KIND_LABEL } from '$lib/format';
   import { evalMsgs as em } from '$lib/i18n/messages/evaluation';
   import ModText from '$lib/features/shared/ModText.svelte';
+  import { statKey } from './modOrder';
 
   /**
    * Avaliação de cada mod, compacta (uma linha): tipo, texto, tier e o resultado — o % do roll
    * nos mods que variam (≈ quando a faixa veio da base de dados), ou por que o mod fica fora da
    * nota (não varia, versão, Foulborn, sem dados). Uma legenda curta explica os que aparecem.
-   * `hitIds`: mods em comum com o seu item (destacados).
+   * `hitIds`: stats (`statKey`) dos mods em comum com o seu item (destacados).
    */
   let { mods, hitIds }: { mods: ModEvaluation[]; hitIds: Set<string> } = $props();
 
@@ -38,7 +39,7 @@
 
 <div class="list">
   {#each mods as m, i (i)}
-    <div class="row" class:hit={hitIds.has(m.trade_id)}>
+    <div class="row" class:hit={hitIds.has(statKey(m.trade_id))}>
       <span class="k t-{m.kind}">{KIND_LABEL[m.kind].slice(0, 4)}</span>
       <span class="txt"><ModText text={m.text} /></span>
       <span class="tl mono" class:t1={m.tier === 1} class:t2={m.tier === 2}>{m.tier !== null ? `T${m.tier}` : ''}</span>

@@ -45,6 +45,10 @@ impl Default for ClipboardItemParser {
 }
 
 impl ItemParser for ClipboardItemParser {
+    fn same_text_stats(&self, game: GameVersion, trade_id: &str) -> Vec<String> {
+        StatCatalog::embedded(game).same_text(trade_id).to_vec()
+    }
+
     fn parse(&self, game: GameVersion, text: &str) -> Result<Item, ItemParseError> {
         let pipeline = match game {
             GameVersion::Poe1 => &self.poe1,

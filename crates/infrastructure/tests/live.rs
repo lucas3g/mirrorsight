@@ -129,6 +129,30 @@ async fn price_check_poe2_quarterstaff() {
     let text = "Item Class: Quarterstaves\nRarity: Rare\nBlight Bane\nStriking Quarterstaff\n--------\n\
         Item Level: 79\n--------\n16% increased Melee Strike Range with this weapon (implicit)\n--------\n\
         102% increased Elemental Damage with Attacks\n20% increased Attack Speed\n";
+    let trade = poe2_price_check(text).await;
+    assert!(trade.total > 0 && !trade.listings.is_empty());
+    // Sem o item a linha fica sem iLvl e sem o olho de comparar.
+    for l in &trade.listings {
+        let item = l.item.as_ref().expect("anúncio do PoE2 sem item");
+        println!("  {:?} iLvl {:?} mods={} dps={:?}", item.name, item.item_level, item.modifiers.len(),
+            item.properties.iter().find(|p| p.trade_id == "property.dps").map(|p| &p.text));
+        assert!(item.item_level.is_some() && !item.modifiers.is_empty() && !item.properties.is_empty());
+        assert!(item.modifiers.iter().any(|m| m.trade_id.ends_with(".stat_210067635")), "attack speed (explícito, crafted ou fractured)");
+    }
+}
+
+/// PoE2: o crítico de armas tem o mesmo texto do crítico dos demais itens, com outro id.
+#[tokio::test]
+#[ignore = "acessa a rede"]
+async fn price_check_poe2_weapon_crit() {
+    let text = "Item Class: Bows\nRarity: Rare\nStorm Reach\nTribal Bow\n--------\nItem Level: 58\n--------\n\
+        20% increased Critical Hit Chance\n";
+    let trade = poe2_price_check(text).await;
+    assert!(trade.total > 0 && !trade.listings.is_empty());
+}
+
+/// Price check na liga atual do PoE2, com os valores exatos do item e anúncios offline.
+async fn poe2_price_check(text: &str) -> mirrorsight_domain::price::PriceCheckResult {
     let parser: Arc<dyn ItemParser> = Arc::new(ClipboardItemParser::default());
     let client = http::client();
     let trade = Arc::new(PoeTradeApi::new(client.clone(), parser.clone()));
@@ -143,7 +167,7 @@ async fn price_check_poe2_quarterstaff() {
     let out = use_case.execute(&settings, text, None).await.expect("price check");
     let trade = out.trade.expect("resultado do trade");
     println!("total={} listagens={} resumo={:?}", trade.total, trade.listings.len(), out.summary);
-    assert!(trade.total > 0 && !trade.listings.is_empty());
+    trade
 }
 
 /// Busca + fetch de até `n` itens crus (JSON da trade API) para conferir o formato.

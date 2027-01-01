@@ -12,6 +12,8 @@ use mirrorsight_domain::ports::ItemParser;
 use mirrorsight_domain::price::{Currency, Listing, Price};
 use mirrorsight_domain::GameVersion;
 
+use super::structured::{clipboard_text, recover_unknown_mods, strip_markup};
+
 #[derive(Debug, Deserialize)]
 pub struct SearchResponse {
     pub id: String,
@@ -65,19 +67,31 @@ pub struct ItemDto {
     /// Arte do item no poecdn (raros/mágicos: arte da base).
     #[serde(default)]
     pub icon: Option<String>,
-    /// Linhas de mod explícitas (inclui fractured e crafted, pelo `domain`). No formato atual
-    /// cada linha é um objeto com `hash` e os mods de origem (tier P/S e faixa); lidas uma a uma
-    /// em [`ModLineDto`] para que uma linha inesperada não derrube o fetch.
-    #[serde(rename = "explicitMods", default)]
-    pub explicit_mods: Option<Vec<serde_json::Value>>,
-    /// Implícitos, no mesmo formato (`domain: "implicit"`, com as magnitudes da faixa).
-    #[serde(rename = "implicitMods", default)]
-    pub implicit_mods: Option<Vec<serde_json::Value>>,
+    /// Resto do item, cru: as linhas de mod (`explicitMods`, `implicitMods`) e, no PoE2, tudo o que
+    /// substitui o texto do item (ver [`clipboard_text`]). Lido aos poucos, para que um campo
+    /// inesperado não derrube o fetch.
+    #[serde(flatten)]
+    pub raw: serde_json::Map<String, serde_json::Value>,
+}
+
+/// Linhas de mod da lista `field`. No formato atual cada linha é um objeto com `hash` e os mods
+/// de origem (tier P/S e faixa); `explicitMods` inclui fractured, crafted e desecrated.
+fn mod_lines(raw: &serde_json::Map<String, serde_json::Value>, field: &str) -> Vec<ModLineDto> {
+    raw.get(field)
+        .and_then(serde_json::Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|v| ModLineDto::deserialize(v).ok())
+        .map(|mut line| {
+            line.description = line.description.as_deref().map(strip_markup);
+            line
+        })
+        .collect()
 }
 
 #[derive(Debug, Deserialize)]
 pub struct ExtendedDto {
-    /// Texto do item em base64, no mesmo formato do Ctrl+C do jogo.
+    /// Texto do item em base64, no mesmo formato do Ctrl+C do jogo. Não vem no PoE2.
     #[serde(default)]
     pub text: Option<String>,
     /// Defesas e DPS a 20% de qualidade: o que os filtros `armour_filters`/`weapon_filters`
@@ -181,16 +195,14 @@ pub struct LeagueDto {
 
 impl FetchEntry {
     /// Listagem do domínio. `None` para itens sem preço (não servem ao price check).
-    /// O item listado é reconstruído pelo mesmo parser do clipboard, a partir do texto em base64.
+    /// O item listado é reconstruído pelo mesmo parser do clipboard, a partir do texto em base64
+    /// ou, quando ele não vem (PoE2), do texto montado com os dados estruturados.
     pub fn into_listing(self, game: GameVersion, parser: &dyn ItemParser) -> Option<Listing> {
         let price = self.listing.price?;
         // Só imagens do CDN oficial, em https (vão direto para um <img>).
         let icon = self.item.icon.filter(|url| crate::ninja::is_https_poecdn(url));
-        let parse_lines = |raw: Option<Vec<serde_json::Value>>| -> Vec<ModLineDto> {
-            raw.unwrap_or_default().into_iter().filter_map(|v| serde_json::from_value(v).ok()).collect()
-        };
-        let lines = parse_lines(self.item.explicit_mods);
-        let implicit_lines = parse_lines(self.item.implicit_mods);
+        let lines = mod_lines(&self.item.raw, "explicitMods");
+        let implicit_lines = mod_lines(&self.item.raw, "implicitMods");
         let max_quality = self.item.extended.as_ref().map(ExtendedDto::max_quality).unwrap_or_default();
         let item = self
             .item
@@ -198,8 +210,10 @@ impl FetchEntry {
             .and_then(|e| e.text)
             .and_then(|b64| STANDARD.decode(b64).ok())
             .and_then(|bytes| String::from_utf8(bytes).ok())
+            .or_else(|| clipboard_text(&self.item.raw))
             .and_then(|text| parser.parse(game, &text).ok())
             .map(|mut item| {
+                recover_unknown_mods(&mut item, &self.item.raw);
                 enrich(&mut item, &lines);
                 enrich_implicits(&mut item, &implicit_lines);
                 item
@@ -302,7 +316,7 @@ fn enrich_implicits(item: &mut Item, lines: &[ModLineDto]) {
 }
 
 fn enrich(item: &mut Item, lines: &[ModLineDto]) {
-    const DOMAINS: &[&str] = &["explicit", "fractured", "crafted"];
+    const DOMAINS: &[&str] = &["explicit", "fractured", "crafted", "desecrated"];
     let mut enriched = vec![false; item.modifiers.len()];
     // Chave de cada mod → afixo. Um híbrido aparece em várias linhas com o mesmo nome, tier e
     // nível, e ocupa um slot só. Mods de bancada não se juntam: nomes como "Upgraded"/"of Craft"
@@ -314,6 +328,7 @@ fn enrich(item: &mut Item, lines: &[ModLineDto]) {
             continue;
         }
         let crafted = line.domain.as_deref() == Some("crafted");
+        let desecrated = line.domain.as_deref() == Some("desecrated");
         for (mod_index, m) in line.mods.iter().enumerate() {
             let (Some(affix), Some(name)) = (m.affix_and_tier().0, m.name.as_deref()) else { continue };
             let key = if crafted {
@@ -327,12 +342,14 @@ fn enrich(item: &mut Item, lines: &[ModLineDto]) {
         // "stat.fractured.stat_1" casa com "fractured.stat_1" e também com "explicit.stat_1"
         // (o parser cai para explicit quando o stat não existe no grupo fractured/crafted).
         let stat = line.hash.rsplit('.').next().unwrap_or(&line.hash);
+        // Um desecrated pode repetir o stat de um explícito: cada linha só casa com o próprio tipo.
         let free = |i: usize| {
             !enriched[i]
-                && matches!(
-                    item.modifiers[i].kind,
-                    ModifierKind::Explicit | ModifierKind::Fractured | ModifierKind::Crafted
-                )
+                && match item.modifiers[i].kind {
+                    ModifierKind::Explicit | ModifierKind::Fractured | ModifierKind::Crafted => !desecrated,
+                    ModifierKind::Desecrated => desecrated,
+                    _ => false,
+                }
         };
         // Se o parser escolheu outra variante do stat (ex.: "(Local)"), casa pelo texto da linha.
         let Some(pos) = (0..item.modifiers.len())
@@ -587,6 +604,78 @@ mod tests {
         ]"#;
         let item = fetched(lines).item.unwrap();
         assert_eq!(item.affix_slots, Some(AffixSlots { prefixes: 3, suffixes: 0 }));
+    }
+
+    /// Formato real do fetch do PoE2 (jan/2027): sem `extended.text`.
+    const POE2_STAFF: &str = r#"{"listing":{"indexed":"x","price":{"amount":1,"currency":"exalted"},"account":{"name":"a"}},
+      "item":{"realm":"poe2","name":"Torment Mast","typeLine":"Striking Quarterstaff","baseType":"Striking Quarterstaff",
+       "rarity":"Rare","ilvl":81,"identified":true,"desecrated":true,
+       "properties":[
+        {"name":"[Quarterstaff]","values":[],"displayMode":0,"type":109},
+        {"name":"[Physical] Damage","values":[["130-272",1]],"displayMode":0,"type":9},
+        {"name":"[Critical|Critical Hit] Chance","values":[["10.00%",0]],"displayMode":0,"type":12},
+        {"name":"Attacks per Second","values":[["1.66",1]],"displayMode":0,"type":13}],
+       "implicitMods":[{"description":"16% increased [Melee] [Strike] Range with this weapon","domain":"implicit",
+         "hash":"stat.implicit.stat_548198834","mods":[{"magnitudes":[{"min":"16","max":"16"}]}]}],
+       "explicitMods":[
+        {"description":"71% increased [Physical] Damage","domain":"explicit","hash":"stat.explicit.stat_1509134228",
+         "mods":[{"name":"Emperor's","tier":"P2","level":70,"magnitudes":[{"min":"65","max":"74"}]}]},
+        {"description":"120% increased [ElementalDamage|Elemental] Damage with [Attack|Attacks]","domain":"explicit",
+         "hash":"stat.explicit.stat_387439868","mods":[{"name":"Devastating","tier":"P1","level":81,"magnitudes":[{"min":"120","max":"139"}]}]},
+        {"description":"23% increased [Attack] Speed","domain":"explicit","hash":"stat.explicit.stat_210067635",
+         "mods":[{"name":"of Infamy","tier":"S2","level":60,"magnitudes":[{"min":"23","max":"25"}]}]},
+        {"description":"35% reduced [Attributes|Attribute] Requirements","domain":"explicit","hash":"stat.explicit.stat_3639275092",
+         "mods":[{"name":"of the Proficient","tier":"S1","level":60,"magnitudes":[{"min":"-35","max":"-35"}]}]},
+        {"description":"83% increased [Physical] Damage","domain":"desecrated","hash":"stat.desecrated.stat_1509134228",
+         "mods":[{"name":"Wicked","tier":"P6","level":16,"magnitudes":[{"min":"65","max":"84"}]}]}],
+       "extended":{"dps":399.23,"pdps":399.23,"edps":0,"dps_aug":true,"hashes":{}}}}"#;
+
+    #[test]
+    fn poe2_item_is_rebuilt_from_structured_data() {
+        let entry: FetchEntry = serde_json::from_str(POE2_STAFF).unwrap();
+        let listing = entry.into_listing(GameVersion::Poe2, &mirrorsight_parser::ClipboardItemParser::default()).unwrap();
+        let item = listing.item.expect("sem o item a linha perde o iLvl e o olho");
+        assert_eq!((item.item_level, item.name.as_deref()), (Some(81), Some("Torment Mast")));
+        assert_eq!(item.base_type, "Striking Quarterstaff");
+        assert!(item.unknown_lines.is_empty(), "{:?}", item.unknown_lines);
+
+        let property = |id: &str| item.properties.iter().find(|p| p.trade_id == id).and_then(|p| p.roll).map(|r| r.value);
+        assert_eq!(property("property.pdps"), Some(333.7));
+        assert_eq!(property("property.crit"), Some(10.0));
+
+        let found = |id: &str, kind| item.modifiers.iter().find(|m| m.trade_id == id && m.kind == kind).unwrap();
+        // Mesmo stat local que o seu bastão usa: os dois lados da comparação casam.
+        let speed = found("explicit.stat_210067635", ModifierKind::Explicit);
+        assert_eq!((speed.affix, speed.tier), (Some(Affix::Suffix), Some(2)));
+        let reduced = found("explicit.stat_3639275092", ModifierKind::Explicit).roll.unwrap();
+        assert_eq!((reduced.value, reduced.min, reduced.max), (-35.0, Some(-35.0), Some(-35.0)));
+        // O desecrated repete o stat do explícito, mas cada um fica com o próprio tier.
+        let physical = |kind| item.modifiers.iter().find(|m| m.kind == kind && m.text.contains("Physical")).unwrap();
+        assert_eq!(physical(ModifierKind::Explicit).tier, Some(2));
+        assert_eq!(physical(ModifierKind::Desecrated).tier, Some(6));
+        assert_eq!(item.affix_slots, Some(AffixSlots { prefixes: 3, suffixes: 2 }));
+    }
+
+    #[test]
+    fn poe2_mods_outside_the_catalog_are_kept_by_hash() {
+        // Um mod de várias linhas e um implícito que o catálogo não tem: nenhum some do detalhe.
+        let json = r#"{"listing":{"indexed":"x","price":{"amount":1,"currency":"exalted"},"account":{"name":"a"}},
+          "item":{"typeLine":"Tribal Bow","name":"Storm Reach","rarity":"Rare","ilvl":58,
+           "properties":[{"name":"[Bow]","values":[],"displayMode":0}],
+           "implicitMods":[{"description":"[Mark|Mark] Skills xyz +1","domain":"implicit","hash":"stat.implicit.stat_1","mods":[]}],
+           "explicitMods":[
+            {"description":"+10 to [Strength|Strength]","domain":"explicit","hash":"stat.explicit.stat_4080418644","mods":[]},
+            {"description":"Inflict xyz\nfor 4 seconds xyz","domain":"explicit","hash":"stat.explicit.stat_2",
+             "mods":[{"name":"of Xyz","tier":"S3","level":1}]}]}}"#;
+        let entry: FetchEntry = serde_json::from_str(json).unwrap();
+        let listing = entry.into_listing(GameVersion::Poe2, &mirrorsight_parser::ClipboardItemParser::default()).unwrap();
+        let item = listing.item.unwrap();
+        assert!(item.unknown_lines.is_empty(), "{:?}", item.unknown_lines);
+        let by_id = |id: &str| item.modifiers.iter().find(|m| m.trade_id == id).unwrap();
+        assert_eq!((by_id("implicit.stat_1").kind, by_id("implicit.stat_1").text.as_str()), (ModifierKind::Implicit, "Mark Skills xyz +1"));
+        assert_eq!(by_id("explicit.stat_2").text, "Inflict xyz\nfor 4 seconds xyz");
+        assert_eq!(by_id("explicit.stat_2").tier, Some(3));
+        assert_eq!(item.modifiers.len(), 3);
     }
 
     #[test]

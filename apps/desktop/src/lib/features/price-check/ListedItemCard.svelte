@@ -1,5 +1,5 @@
 <script lang="ts">
-  import type { CompareDetail, GroupKind, Item, Listing, NeedChange, StatDelta } from '$lib/types';
+  import type { CompareDetail, GroupKind, Item, Listing, Modifier, NeedChange, StatDelta } from '$lib/types';
   import { INFLUENCE_LABEL, KIND_LABEL, RARITY_COLOR, formatAmount, relativeAge } from '$lib/format';
   import Sockets from '$lib/ui/Sockets.svelte';
   import CurrencyIcon from '$lib/ui/CurrencyIcon.svelte';
@@ -12,7 +12,7 @@
   import QualityChip from './QualityChip.svelte';
   import ModEvaluationList from './ModEvaluationList.svelte';
   import { GROUP_COLOR } from './groups';
-  import { alignTo } from './modOrder';
+  import { alignTo, statKey } from './modOrder';
 
   /**
    * Detalhe do item de uma listagem, exibido ao passar o mouse no olho.
@@ -28,6 +28,7 @@
     detail,
     yourIds,
     yourOrder = [],
+    yourProperties = [],
     buildName,
     left,
     top,
@@ -37,19 +38,26 @@
     matchedIds: Set<string>;
     group?: GroupKind;
     detail?: CompareDetail;
-    /** trade_ids dos mods do seu item (destacam os mods em comum). */
+    /** Stats (`statKey`) dos mods do seu item (destacam os mods em comum). */
     yourIds?: Set<string>;
     /** trade_ids do seu item na ordem do editor: os mods do anúncio seguem essa ordem. */
     yourOrder?: string[];
+    /** DPS, defesas etc. do seu item: aparecem ao lado dos do anúncio na lista sem grupos. */
+    yourProperties?: Modifier[];
     /** Build usado na relevância; `null` = pesos genéricos. */
     buildName?: string | null;
     left: number;
     top: number;
   } = $props();
 
+  /** `top` vem de uma altura estimada: com a altura real, o card nunca passa da borda da janela. */
+  let height = $state(0);
+  let windowHeight = $state(0);
+  const fittedTop = $derived(height > 0 && windowHeight > 0 ? Math.max(8, Math.min(top, windowHeight - height - 8)) : top);
+
   const grouped = $derived(group !== undefined);
   const hitIds = $derived(grouped && yourIds ? yourIds : matchedIds);
-  const hasMatches = $derived(item.modifiers.some((m) => hitIds.has(m.trade_id)));
+  const hasMatches = $derived(item.modifiers.some((m) => hitIds.has(statKey(m.trade_id))));
   const listedLine = $derived.by(() => {
     const age = relativeAge(listing.indexed_at);
     return age === common.now ? pm.listedNow : pm.listedAgo(age);
@@ -102,12 +110,24 @@
   const quality = $derived(detail?.quality ?? null);
   /** Mods do anúncio na ordem dos seus (os que você não tem vão para o fim). */
   const listedMods = $derived(alignTo(item.modifiers, yourOrder));
+  /** Propriedades do anúncio ("Total DPS") com o valor do seu item, quando ele tem a mesma. */
+  const properties = $derived(
+    (item.properties ?? []).map((p) => ({
+      id: p.trade_id,
+      label: p.text.split(': ')[0],
+      unit: p.text.endsWith('%') ? '%' : '',
+      theirs: p.roll?.value ?? null,
+      yours: yourProperties.find((y) => y.trade_id === p.trade_id)?.roll?.value ?? null,
+    })),
+  );
   const evaluatedMods = $derived(quality ? alignTo(quality.mods, yourOrder) : []);
   const crafting = $derived(quality?.crafting ?? null);
   const unique = $derived(quality?.unique ?? null);
 </script>
 
-<div class="card" use:portal style:left="{left}px" style:top="{top}px" style:--rar={RARITY_COLOR[item.rarity]} role="tooltip">
+<svelte:window bind:innerHeight={windowHeight} />
+
+<div class="card" use:portal bind:offsetHeight={height} style:left="{left}px" style:top="{fittedTop}px" style:--rar={RARITY_COLOR[item.rarity]} role="tooltip">
   <header>
     <div class="nline">
       <div class="name">{item.name ?? item.base_type}</div>
@@ -206,17 +226,28 @@
         {/if}
       </section>
     {/if}
-  {:else if item.modifiers.length > 0}
+  {:else if item.modifiers.length > 0 || properties.length > 0}
     <section>
+      {#if properties.length > 0}
+        <div class="props">
+          {#if properties.some((p) => p.yours !== null)}<span class="ph">{em.colYoursTheirs}</span>{/if}
+          {#each properties as p (p.id)}
+            <span class="pl">{p.label}</span>
+            <span class="pv mono" class:upc={p.yours !== null && p.theirs !== null && p.theirs > p.yours} class:downc={p.yours !== null && p.theirs !== null && p.theirs < p.yours}>
+              {#if p.yours !== null}{formatAmount(p.yours)}{p.unit} →{' '}{/if}<b>{p.theirs === null ? '—' : `${formatAmount(p.theirs)}${p.unit}`}</b>
+            </span>
+          {/each}
+        </div>
+      {/if}
       {#each listedMods as mod, i (i)}
-        <div class="mod" class:match={hitIds.has(mod.trade_id)}>
+        <div class="mod" class:match={hitIds.has(statKey(mod.trade_id))}>
           <span class="tag t-{mod.kind}">{KIND_LABEL[mod.kind].slice(0, 4)}</span>
           {#if mod.affix}
             <span class="affix mono" title={pm.affixTitle[mod.affix]}>{mod.affix === 'prefix' ? 'P' : 'S'}</span>
           {:else}
             <span class="affix none"></span>
           {/if}
-          <span class="txt">{#if hitIds.has(mod.trade_id)}<span class="hit"></span>{/if}<ModText text={mod.text} /></span>
+          <span class="txt">{#if hitIds.has(statKey(mod.trade_id))}<span class="hit"></span>{/if}<ModText text={mod.text} /></span>
           {#if mod.tier !== null}<span class="tier" class:t1={mod.tier === 1} class:t2={mod.tier === 2}>T{mod.tier}</span>{:else}<span></span>{/if}
         </div>
       {/each}
@@ -331,6 +362,13 @@
   .chip.maxq { color: var(--ms-info); }
   .chip.no { color: var(--ms-danger); }
 
+  .props { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 2px 8px; margin-bottom: 6px; font-size: 12px; line-height: 1.35; }
+  .props .ph { grid-column: 1 / 3; text-align: right; font-size: 10px; color: var(--ms-text-3); }
+  .props .pl { color: var(--ms-text-2); }
+  .props .pv { text-align: right; white-space: nowrap; color: var(--ms-text-2); }
+  .props .pv b { font-weight: 700; color: var(--ms-text); }
+  .props .upc b { color: var(--ms-info); }
+  .props .downc b { color: var(--ms-warning); }
   .mod {
     display: grid;
     grid-template-columns: auto auto 1fr auto;
