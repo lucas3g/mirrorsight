@@ -192,6 +192,12 @@ fn source_range(m: &Modifier, value: f64, knowledge: &dyn GameKnowledge, source:
         .or_else(|| best_range(m, knowledge, source))
 }
 
+/// Mod corrompido cuja faixa contém o valor do encantamento.
+fn corrupted_fit(m: &Modifier, knowledge: &dyn GameKnowledge) -> Option<Range> {
+    let value = m.roll?.value;
+    source_range(m, value, knowledge, TierSource::Corrupted).filter(|r| fit(value, *r).is_some())
+}
+
 /// Faixa do próprio item (Ctrl+Alt+C / trade), se tiver amplitude ou for fixa conhecida.
 pub fn item_range(m: &Modifier) -> Option<Range> {
     let roll = m.roll?;
@@ -217,6 +223,12 @@ pub fn evaluate_rare_mod(m: &Modifier, item: &Item, knowledge: &dyn GameKnowledg
     let value = m.roll.map(|r| r.value);
 
     match m.kind {
+        // Sem bancada no jogo (PoE2), o crafted é um mod comum da escada, só que substituível.
+        ModifierKind::Crafted if rules.crafted_uses_ladder => {
+            evaluate_explicit(m, item, tags, generic * rules.crafted_weight, value, knowledge)
+        }
+        // Runa encaixada: valor fixo e trocável, não diz nada sobre o roll do item.
+        ModifierKind::Rune => ModEvaluation::new(m, tags, generic * rules.implicit_weight, ModStatus::Fixed),
         ModifierKind::Crafted => {
             let importance = generic * rules.crafted_weight;
             let ev = ModEvaluation::new(m, tags, importance, ModStatus::Exact);
@@ -237,6 +249,10 @@ pub fn evaluate_rare_mod(m: &Modifier, item: &Item, knowledge: &dyn GameKnowledg
             ev
         }
         ModifierKind::Implicit => evaluate_implicit(m, tags, generic, value, knowledge),
+        ModifierKind::Enchant if rules.corruption_enchants && item.corrupted && corrupted_fit(m, knowledge).is_some() => {
+            let corrupted = Modifier { origin: Some(ModOrigin::Corruption), ..m.clone() };
+            evaluate_implicit(&corrupted, tags, generic, value, knowledge)
+        }
         ModifierKind::Enchant => {
             let ev = ModEvaluation::new(m, tags, generic * rules.implicit_weight, ModStatus::Fixed);
             match item_range(m) {

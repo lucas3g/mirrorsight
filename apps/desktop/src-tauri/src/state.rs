@@ -5,9 +5,8 @@ use mirrorsight_application::use_cases::{
     BuildService, ClipboardPolicy, CopyItemFromGame, HistoryService, ListLeagues, PresetService, PriceCheckItem,
     SaveSettings,
 };
-use mirrorsight_domain::evaluation::GameKnowledge;
 use mirrorsight_domain::ports::{BuildRepository, GameWindowPort, ItemParser, SettingsRepository};
-use mirrorsight_gamedata::LazyPoe1;
+use mirrorsight_gamedata::LazyKnowledge;
 use mirrorsight_infrastructure::clipboard::SystemClipboard;
 use mirrorsight_infrastructure::http;
 use mirrorsight_infrastructure::json_file::{JsonHistoryRepository, JsonPresetRepository};
@@ -40,9 +39,10 @@ impl AppState {
         // Uma instância só: o rate limiter precisa ver todas as requisições do app.
         let trade = Arc::new(PoeTradeApi::new(client.clone(), parser.clone()));
         // Base de conhecimento (snapshot do PoB) e builds salvos do PoB, para a avaliação de itens.
-        // O parse dos JSON (~2,5 MB) fica fora da abertura: começa numa thread de fundo.
-        LazyPoe1::warm_up();
-        let knowledge: Arc<dyn GameKnowledge> = Arc::new(LazyPoe1);
+        // O parse dos JSON (até ~2,5 MB) fica fora da abertura: a base do jogo em uso começa numa
+        // thread de fundo; a do outro só é lida se o usuário trocar de jogo.
+        LazyKnowledge(settings_repo.load().unwrap_or_default().game).warm_up();
+        let knowledge = mirrorsight_gamedata::by_game();
         let builds: Arc<dyn BuildRepository> = Arc::new(PobBuildRepository::default());
 
         Self {

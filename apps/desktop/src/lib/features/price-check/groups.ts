@@ -25,8 +25,6 @@ export const GROUP_COLOR: Record<GroupKind, string> = {
 /** Aviso acima da lista única. */
 export function singleListText(reason: SingleReason): string {
   switch (reason.kind) {
-    case 'poe2':
-      return pm.singleListPoe2;
     case 'rarity':
       return pm.singleListRarity;
     case 'class':

@@ -3,8 +3,9 @@
 //! - Currency e fragmentos: `GET /{poe1|poe2}/api/economy/exchange/current/overview?league=…&type=…`
 //!   `lines[].id` é a mesma tag da trade API; `primaryValue` está na moeda primária
 //!   (`core.primary`: chaos no PoE1, divine no PoE2); `core.rates[x]` = quanto de `x` vale 1 primária.
-//! - Únicos (só PoE1 por ora): `GET /poe1/api/economy/stash/current/item/overview?league=…&type=Unique…`
-//!   com `chaosValue`, `links` e `variant` por linha.
+//! - Únicos: `GET /{poe1|poe2}/api/economy/stash/current/item/overview?league=…&type=Unique…`.
+//!   No PoE1 cada linha traz `chaosValue`, `links` e `variant`; no PoE2, `primaryValue` na moeda
+//!   primária, como no exchange. Os nomes das categorias também mudam (`UniqueWeapon` × `UniqueWeapons`).
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
@@ -26,6 +27,8 @@ const SITE: &str = "https://poe.ninja";
 const CACHE_TTL: Duration = Duration::from_secs(10 * 60);
 const CURRENCY: &str = "Currency";
 const FRAGMENT: &str = "Fragment";
+/// No PoE2 a categoria é no plural; com o nome do PoE1 a resposta vem vazia, sem erro.
+const FRAGMENTS_POE2: &str = "Fragments";
 
 // ---------- DTOs ----------
 
@@ -69,6 +72,9 @@ struct ExchangeItemDto {
 
 #[derive(Debug, Default, Deserialize)]
 struct StashDto {
+    /// Só no PoE2.
+    #[serde(default)]
+    core: Option<CoreDto>,
     #[serde(default)]
     lines: Vec<UniqueLine>,
 }
@@ -82,14 +88,47 @@ struct UniqueLine {
     variant: Option<String>,
     #[serde(default)]
     links: Option<u32>,
-    #[serde(rename = "chaosValue")]
+    /// PoE1; no PoE2 é calculado a partir de `primary_value`.
+    #[serde(rename = "chaosValue", default)]
     chaos_value: f64,
+    #[serde(rename = "primaryValue", default)]
+    primary_value: Option<f64>,
     #[serde(rename = "divineValue", default)]
     divine_value: Option<f64>,
     #[serde(rename = "sparkLine", default)]
     spark_line: Option<SparklineDto>,
     #[serde(default)]
     icon: Option<String>,
+}
+
+impl CoreDto {
+    /// Quantos chaos vale 1 unidade da moeda primária (0 = desconhecido).
+    fn chaos_per_primary(&self) -> f64 {
+        if self.primary == "chaos" {
+            1.0
+        } else {
+            self.rates.get("chaos").copied().unwrap_or(0.0)
+        }
+    }
+}
+
+impl StashDto {
+    /// Linhas com preço em chaos; as do PoE2 são convertidas da moeda primária.
+    fn into_lines(self) -> Vec<UniqueLine> {
+        let Some(core) = self.core.filter(|c| !c.primary.is_empty()) else { return self.lines };
+        let rate = core.chaos_per_primary();
+        let in_divine = core.primary == "divine";
+        self.lines
+            .into_iter()
+            .filter_map(|mut line| {
+                if let Some(primary) = line.primary_value.filter(|_| line.chaos_value <= 0.0) {
+                    line.chaos_value = primary * rate;
+                    line.divine_value = line.divine_value.or(in_divine.then_some(primary));
+                }
+                (line.chaos_value > 0.0).then_some(line)
+            })
+            .collect()
+    }
 }
 
 /// Linha do overview `BaseType`: só nome e imagem (o resto do JSON de ~9 MB é ignorado).
@@ -133,11 +172,7 @@ struct Exchange {
 
 impl Exchange {
     fn from_dto(dto: ExchangeDto) -> Self {
-        let chaos_per_primary = if dto.core.primary == "chaos" {
-            1.0
-        } else {
-            dto.core.rates.get("chaos").copied().unwrap_or(0.0)
-        };
+        let chaos_per_primary = dto.core.chaos_per_primary();
         let mut exchange = Self {
             tag_by_name: dto.items.into_iter().map(|i| (i.name, i.id)).collect(),
             ..Self::default()
@@ -242,29 +277,41 @@ fn variant_score(variant: Option<&str>, mod_words: &std::collections::HashSet<St
 
 /// Categoria de únicos do poe.ninja para a classe do item (sem diferenciar maiúsculas:
 /// "Warstaves" precisa bater com "stave").
-fn unique_category(item_class: &str) -> Option<&'static str> {
+fn unique_category(game: GameVersion, item_class: &str) -> Option<&'static str> {
     const WEAPON: &[&str] = &[
-        "sword", "axe", "mace", "bow", "claw", "dagger", "wand", "staff", "stave", "sceptre", "fishing rod",
+        "sword", "axe", "mace", "bow", "claw", "dagger", "wand", "staff", "stave", "sceptre", "fishing rod", "spear",
+        "flail", "talisman", "trap",
     ];
-    const ARMOUR: &[&str] = &["body armour", "helmet", "glove", "boot", "shield", "quiver"];
+    const ARMOUR: &[&str] = &["body armour", "helmet", "glove", "boot", "shield", "quiver", "buckler", "foci", "focus"];
     const ACCESSORY: &[&str] = &["amulet", "ring", "belt", "trinket"];
 
     let class = item_class.to_lowercase();
     let has = |list: &[&str]| list.iter().any(|k| class.contains(k));
-    if class.contains("flask") {
-        Some("UniqueFlask")
+    // (nome no PoE1, nome no PoE2); `None` = o jogo não tem a categoria.
+    let (poe1, poe2) = if class.contains("flask") {
+        (Some("UniqueFlask"), Some("UniqueFlasks"))
+    } else if class.contains("charm") {
+        (None, Some("UniqueCharms"))
     } else if class.contains("jewel") {
-        Some("UniqueJewel")
+        (Some("UniqueJewel"), Some("UniqueJewels"))
     } else if has(ACCESSORY) {
-        Some("UniqueAccessory")
+        (Some("UniqueAccessory"), Some("UniqueAccessories"))
     } else if has(ARMOUR) {
-        Some("UniqueArmour")
+        (Some("UniqueArmour"), Some("UniqueArmours"))
     } else if has(WEAPON) {
-        Some("UniqueWeapon")
+        (Some("UniqueWeapon"), Some("UniqueWeapons"))
     } else if class == "maps" {
-        Some("UniqueMap")
+        (Some("UniqueMap"), None)
+    } else if class.contains("tablet") {
+        (None, Some("UniqueTablets"))
+    } else if class.contains("relic") {
+        (None, Some("UniqueSanctumRelics"))
     } else {
-        None
+        (None, None)
+    };
+    match game {
+        GameVersion::Poe1 => poe1,
+        GameVersion::Poe2 => poe2,
     }
 }
 
@@ -356,7 +403,7 @@ impl PoeNinjaIndex {
             return Ok(hit);
         }
         let dto: StashDto = self.get_or_default(stash_url(league, category)).await?;
-        Ok(store(&self.unique_cache, key, dto.lines))
+        Ok(store(&self.unique_cache, key, dto.into_lines()))
     }
 
     /// GET JSON; 404 (liga/categoria sem dados) vira valor vazio em vez de erro.
@@ -442,10 +489,7 @@ impl PriceIndexPort for PoeNinjaIndex {
         });
 
         if item.rarity == Rarity::Unique {
-            let Some(category) = unique_category(&item.item_class).filter(|_| league.game == GameVersion::Poe1)
-            else {
-                return Ok(None);
-            };
+            let Some(category) = unique_category(league.game, &item.item_class) else { return Ok(None) };
             let lines = self.uniques(league, category).await?;
             return Ok(pick_unique(&lines, item).map(|line| {
                 let trend: Vec<Option<f64>> = line.spark_line.as_ref().map(|s| s.data.clone()).unwrap_or_default();
@@ -482,14 +526,41 @@ impl PriceIndexPort for PoeNinjaIndex {
 fn exchange_kinds(game: GameVersion, item: &Item) -> &'static [&'static str] {
     const POE1_CURRENCY: &[&str] = &[CURRENCY, "Essence", "Fossil", "Oil", "Omen", "Tattoo", FRAGMENT];
     if item.item_class.contains("Fragment") {
-        return &[FRAGMENT];
+        return match game {
+            GameVersion::Poe1 => &[FRAGMENT],
+            GameVersion::Poe2 => &[FRAGMENTS_POE2],
+        };
     }
     match (game, item.rarity) {
         (GameVersion::Poe1, Rarity::DivinationCard) => &["DivinationCard"],
         (GameVersion::Poe1, Rarity::Currency) => POE1_CURRENCY,
-        (GameVersion::Poe2, Rarity::Currency) => &[CURRENCY, FRAGMENT],
+        (GameVersion::Poe2, Rarity::Currency) => poe2_currency_kinds(&item.base_type),
+        // Suportes de linhagem são vendidos como itens; as demais gemas não têm cotação.
+        (GameVersion::Poe2, Rarity::Gem) => &["LineageSupportGems"],
         _ => &[],
     }
+}
+
+/// O PoE2 divide os empilháveis em mais de dez categorias: o nome costuma dizer qual é, e evita
+/// baixar todas. Sem pista, procura nas que têm nomes variados.
+fn poe2_currency_kinds(name: &str) -> &'static [&'static str] {
+    const BY_NAME: &[(&str, &[&str])] = &[
+        ("Essence", &["Essences"]),
+        ("Omen of", &["Ritual"]),
+        ("Soul Core", &["SoulCores"]),
+        ("Idol", &["Idols"]),
+        ("Uncut", &["UncutGems"]),
+        ("Catalyst", &["Breach"]),
+        ("Liquid", &["Delirium", "Verisium"]),
+        ("Flux", &["Expedition"]),
+        ("Alloy", &["Verisium"]),
+        ("Rune", &["Runes", CURRENCY]),
+    ];
+    const OTHERS: &[&str] = &[
+        CURRENCY, FRAGMENTS_POE2, "Runes", "Idols", "Ritual", "Breach", "Abyss", "Delirium", "Expedition", "Verisium",
+        "SoulCores",
+    ];
+    BY_NAME.iter().find(|(word, _)| name.contains(word)).map_or(OTHERS, |(_, kinds)| kinds)
 }
 
 fn realm(game: GameVersion) -> &'static str {
@@ -683,15 +754,48 @@ mod tests {
 
     #[test]
     fn unique_categories() {
-        assert_eq!(unique_category("Body Armours"), Some("UniqueArmour"));
-        assert_eq!(unique_category("Rings"), Some("UniqueAccessory"));
-        assert_eq!(unique_category("Two Hand Swords"), Some("UniqueWeapon"));
-        assert_eq!(unique_category("Life Flasks"), Some("UniqueFlask"));
-        assert_eq!(unique_category("Abyss Jewels"), Some("UniqueJewel"));
-        assert_eq!(unique_category("Stackable Currency"), None);
-        assert_eq!(unique_category("Warstaves"), Some("UniqueWeapon"));
-        assert_eq!(unique_category("Trinkets"), Some("UniqueAccessory"));
-        assert_eq!(unique_category("Maps"), Some("UniqueMap"));
+        assert_eq!(unique_category(GameVersion::Poe1, "Body Armours"), Some("UniqueArmour"));
+        assert_eq!(unique_category(GameVersion::Poe1, "Rings"), Some("UniqueAccessory"));
+        assert_eq!(unique_category(GameVersion::Poe1, "Two Hand Swords"), Some("UniqueWeapon"));
+        assert_eq!(unique_category(GameVersion::Poe1, "Life Flasks"), Some("UniqueFlask"));
+        assert_eq!(unique_category(GameVersion::Poe1, "Abyss Jewels"), Some("UniqueJewel"));
+        assert_eq!(unique_category(GameVersion::Poe1, "Stackable Currency"), None);
+        assert_eq!(unique_category(GameVersion::Poe1, "Warstaves"), Some("UniqueWeapon"));
+        assert_eq!(unique_category(GameVersion::Poe1, "Trinkets"), Some("UniqueAccessory"));
+        assert_eq!(unique_category(GameVersion::Poe1, "Maps"), Some("UniqueMap"));
+        for (class, category) in [
+            ("Quarterstaves", Some("UniqueWeapons")),
+            ("Foci", Some("UniqueArmours")),
+            ("Rings", Some("UniqueAccessories")),
+            ("Charms", Some("UniqueCharms")),
+            ("Jewels", Some("UniqueJewels")),
+            ("Waystones", None),
+        ] {
+            assert_eq!(unique_category(GameVersion::Poe2, class), category, "{class}");
+        }
+    }
+
+    #[test]
+    fn poe2_uniques_are_converted_from_divine() {
+        let dto: StashDto = serde_json::from_str(
+            r#"{"core":{"rates":{"exalted":334.9,"chaos":18.0},"primary":"divine"},
+              "lines":[{"name":"Matsya","baseType":"Crescent Quarterstaff","primaryValue":0.5}]}"#,
+        )
+        .unwrap();
+        let lines = dto.into_lines();
+        assert_eq!((lines[0].chaos_value, lines[0].divine_value), (9.0, Some(0.5)));
+        let poe1: StashDto = serde_json::from_str(UNIQUES).unwrap();
+        assert_eq!(poe1.into_lines().len(), 4);
+    }
+
+    #[test]
+    fn poe2_currency_category_comes_from_the_name() {
+        assert_eq!(poe2_currency_kinds("Essence of Flames"), &["Essences"]);
+        assert_eq!(poe2_currency_kinds("Omen of Chance"), &["Ritual"]);
+        assert!(poe2_currency_kinds("Divine Orb").starts_with(&[CURRENCY]));
+        let mut fragment = belly(None);
+        fragment.item_class = "Map Fragments".into();
+        assert_eq!(exchange_kinds(GameVersion::Poe2, &fragment), &[FRAGMENTS_POE2]);
     }
 
     #[test]

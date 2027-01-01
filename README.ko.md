@@ -40,7 +40,7 @@ Mirrorsight는 패스 오브 엑자일(Path of Exile) 위에 표시되는 가벼
 | 🧮 **스마트 가격 추정** | 최저가, 중앙값, 최고가와 함께 매물 수에 따른 신뢰도 표시. |
 | 💡 **추천 가격** | *구매* (p25), *적정* (p50), *판매* (p75) 백분위와 클릭 한 번으로 복사하는 `~b/o` 메모. |
 | 🎛️ **편집 가능한 옵션 필터** | 옵션 켜기/끄기, 티어(T1…T*n*)와 수치 범위 확인, 최소/최대값 조정, 마진 슬라이더, 텍스트 검색으로 옵션 추가(의사 옵션 포함). |
-| 🧠 **아이템 평가 (PoE 1)** | 각 매물에 두 가지 독립적인 평가가 붙습니다: 내 빌드 기준 **업그레이드**(더 좋음 / 더 나쁨 / 동등 — 스탯 전체 조합, 저항 상한, Path of Building 빌드의 능력치 요구치를 비교)와 **아이템 품질**(티어, 수치, 제작 여지로 0–100; 고유 아이템은 실제 수치 범위 기준). 데이터가 부족한 옵션은 *판단 불가*로 표시하며 최대 수치로 가정하지 않습니다. 매물은 더 좋음 / 동등 / 더 나쁨으로 묶이고, 눈 아이콘으로 어떤 스탯이 바뀌는지 정확히 볼 수 있습니다. |
+| 🧠 **아이템 평가** | 각 매물에 두 가지 독립적인 평가가 붙습니다: 내 빌드 기준 **업그레이드**(더 좋음 / 더 나쁨 / 동등 — 스탯 전체 조합, 저항 상한, Path of Building 빌드의 능력치 요구치를 비교)와 **아이템 품질**(티어, 수치, 제작 여지로 0–100; 고유 아이템은 실제 수치 범위 기준). 데이터가 부족한 옵션은 *판단 불가*로 표시하며 최대 수치로 가정하지 않습니다. 매물은 더 좋음 / 동등 / 더 나쁨으로 묶이고, 눈 아이콘으로 어떤 스탯이 바뀌는지 정확히 볼 수 있습니다. |
 | 💾 **프리셋** | 자주 쓰는 필터 구성을 게임별로 저장하고 재사용. |
 | 📊 **분포 차트** | 매물 가격 히스토그램과 p25 / p50 / p75 표시. |
 | 💰 **화폐 대량 거래** | 화폐와 중첩 가능한 아이템은 대량 교환으로 시세 확인(개당 가격, 재고, 판매자). |
@@ -173,7 +173,7 @@ crates/domain          엔티티, 순수 규칙, 포트(trait). I/O 없음.
 crates/parser          Ctrl+C / Ctrl+Alt+C 텍스트 → Item (옵션을 거래 API 스탯과 매칭)
 crates/application     유스케이스(시세 확인, 게임에서 아이템 복사, 설정, 리그)
 crates/infrastructure  어댑터: 거래 API + 요청 제한기, poe.ninja, Win32, 클립보드, 설정, PoB 빌드
-crates/gamedata        내장 PoE 1 지식 베이스(고유 아이템, 티어, 베이스, 젬) + 평가 규칙
+crates/gamedata        게임별 내장 지식 베이스(고유 아이템, 티어, 베이스, 젬) + 평가 규칙
 apps/desktop/src-tauri 컴포지션 루트, 커맨드, 단축키, 오버레이, 트레이
 apps/desktop/src       Svelte 5 UI; `Backend` 포트를 통해서만 백엔드와 통신
                        (어댑터: 실제 Tauri와 브라우저용 데모)
@@ -185,7 +185,7 @@ apps/desktop/src       Svelte 5 UI; `Backend` 포트를 통해서만 백엔드�
   `node tools/stats/update-stats.mjs` → `crates/parser/data/stats-*.tsv` 갱신.
 - **아이템 지식 베이스**(고유 아이템 수치 범위, 변형, 옵션 티어, 베이스, 젬 태그)는 최신 Path of Building 릴리스에서:
   `node tools/gamedata/update-gamedata.mjs` → `crates/gamedata/data/*.json` 갱신
-  (`--local "<PoB 설치 폴더>"`는 로컬 설치를 읽음). 가중치, 시너지, 임계값은 `crates/gamedata/data/rules-poe1.json`에
+  (`--game poe1 --local "<PoB 설치 폴더>"`는 로컬 설치를 읽음). 가중치, 시너지, 임계값은 `crates/gamedata/data/rules-<poe1|poe2>.json`에
   있으며 직접 편집합니다. 이후 `cargo test`를 실행하세요.
 - **화폐 아이콘**: 로컬 게임 설치 폴더에서
   `apps/desktop/public/assets/currency/`로 추출(PNG + `manifest.json`).

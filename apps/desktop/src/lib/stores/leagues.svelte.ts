@@ -31,12 +31,28 @@ class LeaguesStore {
     return this.fetched;
   }
 
-  /** Ligas não são compartilhadas entre PoE1 e PoE2: ao trocar o jogo, vai para a liga atual. */
+  /**
+   * Liga e build são de cada jogo: trocar de jogo guarda os atuais e volta aos que o outro usava.
+   * Na primeira vez, ou se a liga guardada acabou, vai para a liga atual.
+   */
   async changeGame(game: GameVersion): Promise<void> {
+    if (!settings.current || settings.current.game === game) return;
+    const list = await this.load(game, true);
+    // Lido depois da espera: as configurações podem ter mudado enquanto a lista carregava.
     const current = settings.current;
     if (!current || current.game === game) return;
-    const list = await this.load(game, true);
-    await settings.update(list[0] && !list.includes(current.league) ? { game, league: list[0] } : { game });
+    const { league, build_path, build_item_set, build_skill_set } = current;
+    const saved = current.other_game;
+    // Sem a lista (offline) a liga guardada continua valendo.
+    const keep = saved.league && (list.length === 0 || list.includes(saved.league)) ? saved.league : null;
+    await settings.update({
+      game,
+      league: keep ?? list[0] ?? 'Standard',
+      build_path: saved.build_path,
+      build_item_set: saved.build_item_set,
+      build_skill_set: saved.build_skill_set,
+      other_game: { league, build_path, build_item_set, build_skill_set },
+    });
   }
 
   async changeLeague(league: string): Promise<void> {

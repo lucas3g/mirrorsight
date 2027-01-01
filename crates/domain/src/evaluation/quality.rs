@@ -201,7 +201,7 @@ fn crafting_potential(item: &Item, mods: &[ModEvaluation], knowledge: &dyn GameK
     if item.flags.split {
         blocked.push(CraftBlock::Split);
     }
-    let limit = affix_limit(item.rarity);
+    let limit = affix_limit(item.rarity, &item.item_class);
     let open = |affix: Affix| match (limit, item.affix_slots) {
         (Some(l), Some(s)) => Some(l.saturating_sub(s.used(affix))),
         _ => None,

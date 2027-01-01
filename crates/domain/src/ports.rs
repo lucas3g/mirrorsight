@@ -38,8 +38,8 @@ pub type PortResult<T> = Result<T, PortError>;
 
 /// Builds do Path of Building salvos no disco.
 pub trait BuildRepository: Send + Sync {
-    /// Builds disponíveis (pasta padrão do PoB).
-    fn list(&self) -> PortResult<Vec<crate::evaluation::profile::BuildFile>>;
+    /// Builds do jogo (cada jogo tem o seu PoB, com a sua pasta).
+    fn list(&self, game: GameVersion) -> PortResult<Vec<crate::evaluation::profile::BuildFile>>;
     /// Lê um build (`.xml`) e extrai o que a avaliação usa.
     fn load(&self, path: &str) -> PortResult<crate::evaluation::BuildInput>;
     /// Marca de versão do arquivo (ex.: data de modificação), para reaproveitar o que já foi

@@ -3,13 +3,13 @@ use std::sync::{Arc, Mutex};
 use serde::Serialize;
 
 use mirrorsight_domain::compare::{compare_listings, ListingComparison};
-use mirrorsight_domain::evaluation::{BuildChoice, BuildProfile, GameKnowledge};
+use mirrorsight_domain::evaluation::{BuildChoice, BuildProfile, GameKnowledge, KnowledgeByGame};
 use mirrorsight_domain::item::{Item, Rarity};
 use mirrorsight_domain::ports::{BuildRepository, ItemParser, PortError, PriceIndexPort, TradeApiPort};
 use mirrorsight_domain::price::{summarize, CurrencyRates, IndexedPrice, PriceCheckResult, PriceSummary};
 use mirrorsight_domain::search::SearchFilters;
 use mirrorsight_domain::settings::Settings;
-use mirrorsight_domain::League;
+use mirrorsight_domain::{GameVersion, League};
 
 use crate::AppError;
 
@@ -43,7 +43,7 @@ pub struct PriceCheckItem {
     parser: Arc<dyn ItemParser>,
     trade: Arc<dyn TradeApiPort>,
     index: Arc<dyn PriceIndexPort>,
-    knowledge: Arc<dyn GameKnowledge>,
+    knowledge: KnowledgeByGame,
     builds: Option<Arc<dyn BuildRepository>>,
     /// Último perfil lido: o XML do PoB só é relido quando o arquivo, o caminho ou a escolha
     /// de sets mudam (cada Ctrl+C não precisa reabrir o build).
@@ -51,6 +51,7 @@ pub struct PriceCheckItem {
 }
 
 struct CachedProfile {
+    game: GameVersion,
     path: String,
     stamp: u128,
     choice: BuildChoice,
@@ -59,6 +60,7 @@ struct CachedProfile {
 
 /// O que das configurações define o perfil (dono dos dados, para ir a outra thread).
 struct BuildRequest {
+    game: GameVersion,
     path: Option<String>,
     choice: BuildChoice,
 }
@@ -66,6 +68,7 @@ struct BuildRequest {
 impl BuildRequest {
     fn from_settings(settings: &Settings) -> Self {
         Self {
+            game: settings.game,
             path: settings.build_path.clone(),
             choice: BuildChoice { item_set: settings.build_item_set.clone(), skill_set: settings.build_skill_set.clone() },
         }
@@ -86,14 +89,14 @@ fn load_profile(
     // Um cache envenenado (pânico em outra thread) só perde o reaproveitamento.
     let mut cache = cache.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     if let (Some(hit), Some(stamp)) = (cache.as_ref(), stamp) {
-        if hit.path == path && hit.stamp == stamp && &hit.choice == choice {
+        if hit.game == request.game && hit.path == path && hit.stamp == stamp && &hit.choice == choice {
             return hit.profile.clone();
         }
     }
     match repo.load(path) {
         Ok(input) => {
             let profile = BuildProfile::from_input_with(&input, choice, knowledge);
-            *cache = stamp.map(|stamp| CachedProfile { path: path.to_owned(), stamp, choice: choice.clone(), profile: profile.clone() });
+            *cache = stamp.map(|stamp| CachedProfile { game: request.game, path: path.to_owned(), stamp, choice: choice.clone(), profile: profile.clone() });
             profile
         }
         Err(err) => {
@@ -109,7 +112,7 @@ impl PriceCheckItem {
         parser: Arc<dyn ItemParser>,
         trade: Arc<dyn TradeApiPort>,
         index: Arc<dyn PriceIndexPort>,
-        knowledge: Arc<dyn GameKnowledge>,
+        knowledge: KnowledgeByGame,
     ) -> Self {
         Self {
             parser,
@@ -133,7 +136,7 @@ impl PriceCheckItem {
     #[cfg(test)]
     fn profile(&self, settings: &Settings) -> BuildProfile {
         let request = BuildRequest::from_settings(settings);
-        load_profile(self.knowledge.as_ref(), self.builds.as_deref(), &self.profile_cache, &request)
+        load_profile(self.knowledge.of(settings.game).as_ref(), self.builds.as_deref(), &self.profile_cache, &request)
     }
 
     /// `filters = None` → usa os filtros padrão derivados do item e das configurações.
@@ -207,20 +210,14 @@ impl PriceCheckItem {
         // bloqueante (disco/CPU): rodam fora do runtime assíncrono.
         let comparison = match trade.as_ref() {
             Some(t) => {
-                let game = league.game;
-                let knowledge = self.knowledge.clone();
+                let knowledge = self.knowledge.of(league.game).clone();
                 let builds = self.builds.clone();
                 let cache = self.profile_cache.clone();
                 let request = BuildRequest::from_settings(settings);
                 let (mine, listings, rates) = (item.clone(), t.listings.clone(), rates.clone());
                 let job = tokio::task::spawn_blocking(move || {
-                    // PoE2 não agrupa: nem abre o build.
-                    let profile = if game == mirrorsight_domain::GameVersion::Poe1 {
-                        load_profile(knowledge.as_ref(), builds.as_deref(), &cache, &request)
-                    } else {
-                        BuildProfile::generic(knowledge.rules())
-                    };
-                    compare_listings(game, &mine, &listings, &rates, knowledge.as_ref(), &profile)
+                    let profile = load_profile(knowledge.as_ref(), builds.as_deref(), &cache, &request);
+                    compare_listings(&mine, &listings, &rates, knowledge.as_ref(), &profile)
                 });
                 match job.await {
                     Ok(comparison) => Some(comparison),
@@ -273,7 +270,6 @@ mod tests {
 
     use mirrorsight_domain::item::Rarity;
     use mirrorsight_domain::ports::{ItemParseError, PortResult};
-    use mirrorsight_domain::GameVersion;
 
     use super::*;
 
@@ -344,7 +340,7 @@ mod tests {
             Arc::new(FakeParser),
             Arc::new(FakeTrade(Mutex::new(Some(trade)))),
             Arc::new(FakeIndex(indexed)),
-            Arc::new(mirrorsight_gamedata::EmbeddedKnowledge::poe1()),
+            mirrorsight_gamedata::by_game(),
         );
         uc.execute(&Settings::default(), "texto", None).await
     }
@@ -409,7 +405,7 @@ mod tests {
             Arc::new(RareParser),
             Arc::new(FakeTrade(Mutex::new(Some(Ok(found()))))),
             Arc::new(BaseIconIndex),
-            Arc::new(mirrorsight_gamedata::EmbeddedKnowledge::poe1()),
+            mirrorsight_gamedata::by_game(),
         );
         let out = uc.execute(&Settings::default(), "texto", None).await.unwrap();
         assert_eq!(out.icon.as_deref(), Some("https://web.poecdn.com/Divine Crown.png"));
@@ -436,7 +432,7 @@ mod tests {
         stamp: std::sync::atomic::AtomicU64,
     }
     impl BuildRepository for CountingBuilds {
-        fn list(&self) -> mirrorsight_domain::ports::PortResult<Vec<mirrorsight_domain::evaluation::profile::BuildFile>> {
+        fn list(&self, _game: GameVersion) -> mirrorsight_domain::ports::PortResult<Vec<mirrorsight_domain::evaluation::profile::BuildFile>> {
             Ok(vec![])
         }
         fn load(&self, _path: &str) -> mirrorsight_domain::ports::PortResult<mirrorsight_domain::evaluation::BuildInput> {
@@ -456,7 +452,7 @@ mod tests {
             Arc::new(TieredParser),
             Arc::new(FakeTrade(Mutex::new(None))),
             Arc::new(FakeIndex(None)),
-            Arc::new(mirrorsight_gamedata::EmbeddedKnowledge::poe1()),
+            mirrorsight_gamedata::by_game(),
         )
         .with_builds(builds.clone());
         let mut settings = Settings { build_path: Some("b.xml".into()), ..Settings::default() };
@@ -476,7 +472,7 @@ mod tests {
     /// Repositório de builds falso: um build de Fireball, ou erro.
     struct FakeBuilds;
     impl BuildRepository for FakeBuilds {
-        fn list(&self) -> mirrorsight_domain::ports::PortResult<Vec<mirrorsight_domain::evaluation::profile::BuildFile>> {
+        fn list(&self, _game: GameVersion) -> mirrorsight_domain::ports::PortResult<Vec<mirrorsight_domain::evaluation::profile::BuildFile>> {
             Ok(vec![])
         }
         fn load(&self, path: &str) -> mirrorsight_domain::ports::PortResult<mirrorsight_domain::evaluation::BuildInput> {
@@ -497,7 +493,7 @@ mod tests {
             Arc::new(TieredParser),
             Arc::new(FakeTrade(Mutex::new(None))),
             Arc::new(FakeIndex(None)),
-            Arc::new(mirrorsight_gamedata::EmbeddedKnowledge::poe1()),
+            mirrorsight_gamedata::by_game(),
         )
         .with_builds(Arc::new(FakeBuilds));
         let mut settings = Settings::default();
@@ -562,7 +558,7 @@ mod tests {
             Arc::new(TieredParser),
             Arc::new(FakeTrade(Mutex::new(Some(Ok(result))))),
             Arc::new(FakeIndex(Some(price))),
-            Arc::new(mirrorsight_gamedata::EmbeddedKnowledge::poe1()),
+            mirrorsight_gamedata::by_game(),
         );
         let out = uc.execute(&Settings::default(), "texto", None).await.unwrap();
 

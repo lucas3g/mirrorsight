@@ -1,20 +1,40 @@
-//! Base de conhecimento do PoE1 embutida no binário.
+//! Base de conhecimento de cada jogo (PoE1 e PoE2) embutida no binário.
 //!
 //! Os JSON em `data/` são gerados por `node tools/gamedata/update-gamedata.mjs` a partir do
-//! Path of Building Community (rodar a cada liga/patch); `rules-poe1.json` é editado à mão.
+//! Path of Building Community (rodar a cada liga/patch); `rules-<jogo>.json` são editados à mão.
 //! A carga é preguiçosa: o primeiro uso faz o parse (alguns MB) e o resultado fica em memória.
 
 use std::collections::HashMap;
-use std::sync::OnceLock;
+use std::sync::{Arc, OnceLock};
 
-use mirrorsight_domain::evaluation::knowledge::{BaseSpec, GameKnowledge, Rules, TierEntry, UniqueSpec};
+use mirrorsight_domain::evaluation::knowledge::{BaseSpec, GameKnowledge, KnowledgeByGame, Rules, TierEntry, UniqueSpec};
+use mirrorsight_domain::GameVersion;
 use serde::Deserialize;
 
-const UNIQUES: &str = include_str!("../data/uniques-poe1.json");
-const MODS: &str = include_str!("../data/mods-poe1.json");
-const BASES: &str = include_str!("../data/bases-poe1.json");
-const GEMS: &str = include_str!("../data/gems-poe1.json");
-const RULES: &str = include_str!("../data/rules-poe1.json");
+/// Textos JSON de um jogo.
+struct Sources {
+    uniques: &'static str,
+    mods: &'static str,
+    bases: &'static str,
+    gems: &'static str,
+    rules: &'static str,
+}
+
+const POE1: Sources = Sources {
+    uniques: include_str!("../data/uniques-poe1.json"),
+    mods: include_str!("../data/mods-poe1.json"),
+    bases: include_str!("../data/bases-poe1.json"),
+    gems: include_str!("../data/gems-poe1.json"),
+    rules: include_str!("../data/rules-poe1.json"),
+};
+
+const POE2: Sources = Sources {
+    uniques: include_str!("../data/uniques-poe2.json"),
+    mods: include_str!("../data/mods-poe2.json"),
+    bases: include_str!("../data/bases-poe2.json"),
+    gems: include_str!("../data/gems-poe2.json"),
+    rules: include_str!("../data/rules-poe2.json"),
+};
 
 #[derive(Debug, Default, Deserialize)]
 struct Meta {
@@ -62,14 +82,27 @@ pub struct EmbeddedKnowledge {
 }
 
 impl EmbeddedKnowledge {
-    /// Base do PoE1 (carregada uma vez).
+    /// Base do jogo (cada uma é carregada uma vez, no primeiro uso).
     ///
     /// # Panics
     /// Se os JSON embutidos estiverem corrompidos — eles são validados pelos testes do crate.
     #[allow(clippy::expect_used)]
+    pub fn of(game: GameVersion) -> &'static Self {
+        static POE1_CELL: OnceLock<EmbeddedKnowledge> = OnceLock::new();
+        static POE2_CELL: OnceLock<EmbeddedKnowledge> = OnceLock::new();
+        let (cell, s) = match game {
+            GameVersion::Poe1 => (&POE1_CELL, &POE1),
+            GameVersion::Poe2 => (&POE2_CELL, &POE2),
+        };
+        cell.get_or_init(|| Self::from_json(s.uniques, s.mods, s.bases, s.gems, s.rules).expect("dados embutidos válidos"))
+    }
+
     pub fn poe1() -> &'static Self {
-        static CELL: OnceLock<EmbeddedKnowledge> = OnceLock::new();
-        CELL.get_or_init(|| Self::from_json(UNIQUES, MODS, BASES, GEMS, RULES).expect("dados embutidos do PoE1 válidos"))
+        Self::of(GameVersion::Poe1)
+    }
+
+    pub fn poe2() -> &'static Self {
+        Self::of(GameVersion::Poe2)
     }
 
     /// Monta a base a partir dos textos JSON (útil para testes e para dados externos).
@@ -134,41 +167,46 @@ impl GameKnowledge for EmbeddedKnowledge {
     }
 }
 
-/// Base do PoE1 carregada só no primeiro uso (o parse dos JSON fica fora da abertura do app).
-/// Chame [`LazyPoe1::warm_up`] numa thread de fundo para não pesar no primeiro price check.
-#[derive(Debug, Clone, Copy, Default)]
-pub struct LazyPoe1;
+/// As bases dos dois jogos, cada uma carregada só no primeiro uso.
+pub fn by_game() -> KnowledgeByGame {
+    KnowledgeByGame::new(Arc::new(LazyKnowledge(GameVersion::Poe1)), Arc::new(LazyKnowledge(GameVersion::Poe2)))
+}
 
-impl LazyPoe1 {
+/// Base de um jogo carregada só no primeiro uso (o parse dos JSON fica fora da abertura do app).
+/// Chame [`LazyKnowledge::warm_up`] numa thread de fundo para não pesar no primeiro price check.
+#[derive(Debug, Clone, Copy)]
+pub struct LazyKnowledge(pub GameVersion);
+
+impl LazyKnowledge {
     /// Faz o parse agora, numa thread própria.
-    pub fn warm_up() {
-        std::thread::spawn(|| {
-            EmbeddedKnowledge::poe1();
+    pub fn warm_up(self) {
+        std::thread::spawn(move || {
+            EmbeddedKnowledge::of(self.0);
         });
     }
 }
 
-impl GameKnowledge for LazyPoe1 {
+impl GameKnowledge for LazyKnowledge {
     fn source(&self) -> String {
-        EmbeddedKnowledge::poe1().source()
+        EmbeddedKnowledge::of(self.0).source()
     }
     fn uniques_named(&self, name: &str) -> Vec<&UniqueSpec> {
-        EmbeddedKnowledge::poe1().uniques_named(name)
+        EmbeddedKnowledge::of(self.0).uniques_named(name)
     }
     fn tier_entries(&self, stat_hash: &str) -> &[TierEntry] {
-        EmbeddedKnowledge::poe1().tier_entries(stat_hash)
+        EmbeddedKnowledge::of(self.0).tier_entries(stat_hash)
     }
     fn stat_tags(&self, stat_hash: &str) -> &[String] {
-        EmbeddedKnowledge::poe1().stat_tags(stat_hash)
+        EmbeddedKnowledge::of(self.0).stat_tags(stat_hash)
     }
     fn base(&self, name: &str) -> Option<&BaseSpec> {
-        EmbeddedKnowledge::poe1().base(name)
+        EmbeddedKnowledge::of(self.0).base(name)
     }
     fn gem_tags(&self, gem: &str) -> Option<&[String]> {
-        EmbeddedKnowledge::poe1().gem_tags(gem)
+        EmbeddedKnowledge::of(self.0).gem_tags(gem)
     }
     fn rules(&self) -> &Rules {
-        EmbeddedKnowledge::poe1().rules()
+        EmbeddedKnowledge::of(self.0).rules()
     }
 }
 
@@ -178,7 +216,34 @@ mod tests {
     use mirrorsight_domain::evaluation::knowledge::ladder_for;
 
     fn k() -> &'static EmbeddedKnowledge {
-        EmbeddedKnowledge::poe1()
+        EmbeddedKnowledge::of(GameVersion::Poe1)
+    }
+
+    fn k2() -> &'static EmbeddedKnowledge {
+        EmbeddedKnowledge::of(GameVersion::Poe2)
+    }
+
+    #[test]
+    fn poe2_has_its_own_data() {
+        assert!(k2().source().contains("PoB2"), "{}", k2().source());
+        assert!(k2().uniques.len() > 400);
+        assert!(k2().base("Wrapped Quarterstaff").is_some() && k().base("Wrapped Quarterstaff").is_none());
+        assert!(k2().gem_tags("Ice Nova").expect("Ice Nova").iter().any(|t| t == "spell"));
+        assert!(k2().rules().tag_weights.contains_key("spirit"));
+        let matsya = k2().uniques_named("Matsya");
+        assert_eq!(matsya.len(), 1);
+        assert!(matsya[0].has_base("Crescent Quarterstaff"));
+    }
+
+    #[test]
+    fn poe2_life_ladder_matches_the_tiers_the_game_shows() {
+        let ladder = |base: &str| {
+            let tags = k2().base(base).expect("base").tags_with(&[]);
+            ladder_for(k2().tier_entries("3299347043"), Some(&tags), Some("Hale")).expect("escada de vida")
+        };
+        // "Hale" (10–19) é o T10 em luvas.
+        let gloves = ladder("Stocky Mitts");
+        assert_eq!((gloves.count(), gloves.tier_range(gloves.count())), (9, Some((10.0, 19.0))));
     }
 
     #[test]
@@ -233,7 +298,7 @@ mod tests {
 
     #[test]
     fn lazy_handle_reads_the_same_data() {
-        let lazy = LazyPoe1;
+        let lazy = LazyKnowledge(GameVersion::Poe1);
         assert_eq!(lazy.source(), k().source());
         assert_eq!(lazy.uniques_named("Headhunter").len(), 1);
     }

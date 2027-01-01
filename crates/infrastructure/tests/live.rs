@@ -6,7 +6,8 @@
 
 use std::sync::Arc;
 
-use mirrorsight_application::use_cases::PriceCheckItem;
+use mirrorsight_application::use_cases::{PriceCheckItem, PriceCheckOutput};
+use mirrorsight_domain::compare::{GroupKind, ListingComparison};
 use mirrorsight_domain::ports::{ItemParser, LeaguesPort};
 use mirrorsight_domain::settings::Settings;
 use mirrorsight_domain::GameVersion;
@@ -55,7 +56,7 @@ async fn price_check_against_real_apis() {
         parser,
         trade,
         Arc::new(PoeNinjaIndex::new(client)),
-        Arc::new(mirrorsight_gamedata::EmbeddedKnowledge::poe1()),
+        mirrorsight_gamedata::by_game(),
     );
     let settings = Settings { league: league.clone(), ..Settings::default() };
     let out = use_case.execute(&settings, GLOVES, None).await.expect("price check");
@@ -100,7 +101,7 @@ async fn price_check_tricky_items() {
         parser,
         trade,
         Arc::new(PoeNinjaIndex::new(client)),
-        Arc::new(mirrorsight_gamedata::EmbeddedKnowledge::poe1()),
+        mirrorsight_gamedata::by_game(),
     );
     let settings = Settings { league, show_offline: true, ..Settings::default() };
 
@@ -129,7 +130,16 @@ async fn price_check_poe2_quarterstaff() {
     let text = "Item Class: Quarterstaves\nRarity: Rare\nBlight Bane\nStriking Quarterstaff\n--------\n\
         Item Level: 79\n--------\n16% increased Melee Strike Range with this weapon (implicit)\n--------\n\
         102% increased Elemental Damage with Attacks\n20% increased Attack Speed\n";
-    let trade = poe2_price_check(text).await;
+    let out = poe2_price_check(text).await;
+    // Agrupado como no PoE1: todo anúncio da mesma classe recebe veredito e nota.
+    let Some(ListingComparison::Grouped { you, groups }) = &out.comparison else { panic!("{:?}", out.comparison) };
+    println!("seu item: {:?} {:?} · {}", you.quality.score, you.quality.confidence, you.data_source);
+    for g in groups {
+        println!("  {:?}: {:?}", g.kind, g.entries.iter().map(|e| (e.chaos, e.detail.as_ref().and_then(|d| d.quality.score))).collect::<Vec<_>>());
+    }
+    assert!(groups.iter().filter(|g| matches!(g.kind, GroupKind::NotComparable | GroupKind::NoItem)).all(|g| g.entries.is_empty()));
+    assert!(groups.iter().flat_map(|g| &g.entries).all(|e| e.detail.is_some()));
+    let trade = out.trade.expect("resultado do trade");
     assert!(trade.total > 0 && !trade.listings.is_empty());
     // Sem o item a linha fica sem iLvl e sem o olho de comparar.
     for l in &trade.listings {
@@ -147,12 +157,12 @@ async fn price_check_poe2_quarterstaff() {
 async fn price_check_poe2_weapon_crit() {
     let text = "Item Class: Bows\nRarity: Rare\nStorm Reach\nTribal Bow\n--------\nItem Level: 58\n--------\n\
         20% increased Critical Hit Chance\n";
-    let trade = poe2_price_check(text).await;
+    let trade = poe2_price_check(text).await.trade.expect("resultado do trade");
     assert!(trade.total > 0 && !trade.listings.is_empty());
 }
 
 /// Price check na liga atual do PoE2, com os valores exatos do item e anúncios offline.
-async fn poe2_price_check(text: &str) -> mirrorsight_domain::price::PriceCheckResult {
+async fn poe2_price_check(text: &str) -> PriceCheckOutput {
     let parser: Arc<dyn ItemParser> = Arc::new(ClipboardItemParser::default());
     let client = http::client();
     let trade = Arc::new(PoeTradeApi::new(client.clone(), parser.clone()));
@@ -161,13 +171,33 @@ async fn poe2_price_check(text: &str) -> mirrorsight_domain::price::PriceCheckRe
         parser,
         trade,
         Arc::new(PoeNinjaIndex::new(client)),
-        Arc::new(mirrorsight_gamedata::EmbeddedKnowledge::poe1()),
+        mirrorsight_gamedata::by_game(),
     );
     let settings = Settings { game: GameVersion::Poe2, league, show_offline: true, mod_range_percent: 0, ..Settings::default() };
     let out = use_case.execute(&settings, text, None).await.expect("price check");
-    let trade = out.trade.expect("resultado do trade");
-    println!("total={} listagens={} resumo={:?}", trade.total, trade.listings.len(), out.summary);
-    trade
+    println!("total={:?} resumo={:?}", out.trade.as_ref().map(|t| (t.total, t.listings.len())), out.summary);
+    out
+}
+
+/// PoE2: preço de referência de um único e de um fragmento (categorias com nomes próprios).
+#[tokio::test]
+#[ignore = "acessa a rede"]
+async fn ninja_prices_poe2_items() {
+    use mirrorsight_domain::ports::PriceIndexPort;
+    use mirrorsight_domain::League;
+
+    let ninja = PoeNinjaIndex::new(http::client());
+    let league = League::new("Conquerors of Wraeclast", GameVersion::Poe2);
+    for text in [
+        "Item Class: Quarterstaves\nRarity: Unique\nMatsya\nCrescent Quarterstaff\n--------\nItem Level: 80\n",
+        "Item Class: Stackable Currency\nRarity: Currency\nEssence of Flames\n--------\nStack Size: 1/10\n",
+        "Item Class: Stackable Currency\nRarity: Currency\nAncient Crisis Fragment\n--------\nStack Size: 1/10\n",
+    ] {
+        let item = ClipboardItemParser::default().parse(GameVersion::Poe2, text).expect("parse");
+        let price = ninja.lookup(&league, &item).await.expect("poe.ninja");
+        println!("{:?}: {:?}", item.name.as_ref().unwrap_or(&item.base_type), price.as_ref().map(|p| (p.chaos_value, p.divine_value)));
+        assert!(price.is_some_and(|p| p.chaos_value > 0.0 && p.divine_value.is_some()), "{text}");
+    }
 }
 
 /// Busca + fetch de até `n` itens crus (JSON da trade API) para conferir o formato.

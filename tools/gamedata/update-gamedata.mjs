@@ -1,20 +1,21 @@
 #!/usr/bin/env node
 /**
- * Gera a base de conhecimento do PoE1 usada na avaliação de itens, a partir dos dados do
+ * Gera a base de conhecimento usada na avaliação de itens, uma por jogo, a partir dos dados do
  * Path of Building Community (MIT; dados do jogo (c) Grinding Gear Games):
  *
- *   crates/gamedata/data/uniques-poe1.json   únicos: bases, versões, variantes e mods com faixas
- *   crates/gamedata/data/mods-poe1.json      mods por stat da trade (tiers, nível, faixa, pesos, tags)
- *   crates/gamedata/data/bases-poe1.json     bases: tipo, tags de spawn e tags de influência
- *   crates/gamedata/data/gems-poe1.json      gemas: tags (para o perfil da build)
+ *   crates/gamedata/data/uniques-<jogo>.json   únicos: bases, versões, variantes e mods com faixas
+ *   crates/gamedata/data/mods-<jogo>.json      mods por stat da trade (tiers, nível, faixa, pesos, tags)
+ *   crates/gamedata/data/bases-<jogo>.json     bases: tipo, tags de spawn e tags de influência
+ *   crates/gamedata/data/gems-<jogo>.json      gemas: tags (para o perfil da build)
  *
  * Uso:
- *   node tools/gamedata/update-gamedata.mjs              # última release do PoB no GitHub
- *   node tools/gamedata/update-gamedata.mjs --ref dev    # outro branch/tag
- *   node tools/gamedata/update-gamedata.mjs --local "C:\...\Path of Building Community"   # instalação local
+ *   node tools/gamedata/update-gamedata.mjs                          # os dois jogos, última release do PoB
+ *   node tools/gamedata/update-gamedata.mjs --game poe2              # só um jogo
+ *   node tools/gamedata/update-gamedata.mjs --game poe1 --ref dev    # outro branch/tag
+ *   node tools/gamedata/update-gamedata.mjs --game poe1 --local "C:\...\Path of Building Community"   # instalação local
  *
  * Rode a cada liga/patch (junto com tools/stats/update-stats.mjs) e depois `cargo test`.
- * As regras de peso/sinergia ficam à parte, em crates/gamedata/data/rules-poe1.json (editadas à mão).
+ * As regras de peso/sinergia ficam à parte, em crates/gamedata/data/rules-<jogo>.json (editadas à mão).
  */
 import { readFile, readdir, writeFile, mkdir } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
@@ -23,14 +24,45 @@ import { parseReturn, parseAssignments, listOf, mapOf } from './lua.mjs';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
 const OUT_DIR = join(ROOT, 'crates', 'gamedata', 'data');
-const REPO = 'PathOfBuildingCommunity/PathOfBuilding';
-const USER_AGENT = 'Mirrorsight/0.2 (open-source PoE price checker; gamedata snapshot)';
+const USER_AGENT = 'poe-gamedata-snapshot/1.0';
 
-const UNIQUE_FILES = [
-  'amulet', 'axe', 'belt', 'body', 'boots', 'bow', 'claw', 'dagger', 'fishing', 'flask', 'gloves', 'graft',
-  'helmet', 'jewel', 'mace', 'quiver', 'ring', 'shield', 'staff', 'sword', 'tincture', 'wand',
-];
-const BASE_FILES = [...UNIQUE_FILES, 'wickerman'];
+/** O que muda entre os jogos: repositório, arquivos e de onde saem os mods de cada fonte. */
+const GAMES = {
+  poe1: {
+    repo: 'PathOfBuildingCommunity/PathOfBuilding',
+    label: 'PoB',
+    uniqueFiles: [
+      'amulet', 'axe', 'belt', 'body', 'boots', 'bow', 'claw', 'dagger', 'fishing', 'flask', 'gloves', 'graft',
+      'helmet', 'jewel', 'mace', 'quiver', 'ring', 'shield', 'staff', 'sword', 'tincture', 'wand',
+    ],
+    extraBaseFiles: ['wickerman'],
+    modFiles: [['ModExplicit.lua', 'explicit'], ['ModCorrupted.lua', 'corrupted'], ['ModMaster.lua', 'crafted']],
+    poolUniques: true,
+    foulborn: true,
+  },
+  poe2: {
+    repo: 'PathOfBuildingCommunity/PathOfBuilding-PoE2',
+    label: 'PoB2',
+    uniqueFiles: [
+      'amulet', 'axe', 'belt', 'body', 'boots', 'bow', 'buckler', 'claw', 'coin', 'crestshield', 'crossbow', 'dagger',
+      'fishing', 'flail', 'flask', 'focus', 'gloves', 'helmet', 'incursionlimb', 'jewel', 'mace', 'quarterstaff',
+      'quiver', 'ring', 'sceptre', 'spear', 'staff', 'sword', 'talisman', 'targe', 'towershield', 'traptool', 'wand',
+    ],
+    extraBaseFiles: [],
+    // Frascos e amuletos (charms) usam "default" como peso; sem trocar a tag, os mods deles
+    // pareceriam rolar em qualquer base que tenha o mesmo stat.
+    modFiles: [
+      ['ModItem.lua', 'explicit'],
+      ['ModJewel.lua', 'explicit'],
+      ['ModFlask.lua', 'explicit', ['life_flask', 'mana_flask']],
+      ['ModCharm.lua', 'explicit', ['utility_flask']],
+      ['ModVeiled.lua', 'explicit'],
+      ['ModCorrupted.lua', 'corrupted'],
+    ],
+    poolUniques: false,
+    foulborn: false,
+  },
+};
 
 // ---------------------------------------------------------------- fonte (GitHub ou local)
 
@@ -40,10 +72,13 @@ function parseArgs() {
     const i = args.indexOf(flag);
     return i >= 0 ? args[i + 1] : undefined;
   };
-  return { local: get('--local'), ref: get('--ref') };
+  const game = get('--game');
+  if (game && !GAMES[game]) throw new Error(`--game: use ${Object.keys(GAMES).join(' ou ')}`);
+  if (!game && (get('--local') || get('--ref'))) throw new Error('--local e --ref valem para um jogo só: informe --game');
+  return { games: game ? [game] : Object.keys(GAMES), local: get('--local'), ref: get('--ref') };
 }
 
-async function makeSource({ local, ref }) {
+async function makeSource({ repo, label }, { local, ref }) {
   if (local) {
     const dataDir = join(local, 'Data');
     let version = 'local';
@@ -57,17 +92,17 @@ async function makeSource({ local, ref }) {
   }
   let tag = ref;
   if (!tag) {
-    const res = await fetch(`https://api.github.com/repos/${REPO}/releases/latest`, { headers: { 'User-Agent': USER_AGENT } });
+    const res = await fetch(`https://api.github.com/repos/${repo}/releases/latest`, { headers: { 'User-Agent': USER_AGENT } });
     if (!res.ok) throw new Error(`GitHub releases: HTTP ${res.status}`);
     tag = (await res.json()).tag_name;
   }
   const read = async (path) => {
-    const url = `https://raw.githubusercontent.com/${REPO}/${tag}/src/Data/${path}`;
+    const url = `https://raw.githubusercontent.com/${repo}/${tag}/src/Data/${path}`;
     const res = await fetch(url, { headers: { 'User-Agent': USER_AGENT } });
     if (!res.ok) throw new Error(`${path}: HTTP ${res.status}`);
     return res.text();
   };
-  return { version: `PoB ${tag}`, read };
+  return { version: `${label} ${tag}`, read };
 }
 
 // ---------------------------------------------------------------- texto de mod → template + faixas
@@ -111,7 +146,7 @@ const round = (v) => Math.round(v * 1000) / 1000;
 // ---------------------------------------------------------------- únicos
 
 const HEADER_KEY =
-  /^(Variant|Version|Source|League|Limited to|Radius|Upgrade|Has Alt Variant(?: Two| Three)?|Selected (?:Alt )?Variant(?: Two| Three| Group)?|Sockets|Implicits|Talisman Tier|Crafted|LevelReq|Item Level|Rarity|Unique ID|Catalyst|Quality|Item Class|Energy Shield|Evasion|Armour)\s*:/;
+  /^(Variant|Version|Source|League|Limited to|Radius|Upgrade|Has Alt Variant(?: Two| Three)?|Selected (?:Alt )?Variant(?: Two| Three| Group)?|Selected Version|Allow Duplicate Variants|Base Type Id|Sockets|Implicits|Talisman Tier|Crafted|LevelReq|Item Level|Rarity|Unique ID|Catalyst|Quality|Item Class|Energy Shield|Evasion|Armour)\s*:/;
 const FLAG_LINES = new Set([
   'Corrupted', 'Mirrored', 'Split', 'Shaper Item', 'Elder Item', 'Crusader Item', 'Hunter Item', 'Redeemer Item',
   'Warlord Item', 'Synthesised Item', 'Fractured Item', 'Searing Exarch Item', 'Eater of Worlds Item',
@@ -263,10 +298,10 @@ function generatedUniques(generatedSrc, watchersEye, boundByDestiny, baseNames) 
   return out;
 }
 
-async function buildUniques(src, baseNames) {
+async function buildUniques(src, baseNames, config) {
   BASE_NAMES = new Map([...baseNames].map((b) => [plain(b), b]));
   const uniques = [];
-  for (const file of UNIQUE_FILES) {
+  for (const file of config.uniqueFiles) {
     const table = parseReturn(await src.read(`Uniques/${file}.lua`));
     for (const block of listOf(table)) {
       if (typeof block !== 'string') continue;
@@ -276,8 +311,9 @@ async function buildUniques(src, baseNames) {
   }
   try {
     const generated = await src.read('Uniques/Special/Generated.lua');
-    const watchersEye = parseReturn(await src.read('Uniques/Special/WatchersEye.lua'));
-    const boundByDestiny = parseReturn(await src.read('Uniques/Special/BoundByDestiny.lua'));
+    const pool = async (file) => (config.poolUniques ? parseReturn(await src.read(`Uniques/Special/${file}.lua`)) : null);
+    const watchersEye = await pool('WatchersEye');
+    const boundByDestiny = await pool('BoundByDestiny');
     uniques.push(...generatedUniques(generated, watchersEye, boundByDestiny, baseNames));
   } catch (err) {
     console.warn(`únicos gerados ignorados: ${err.message}`);
@@ -285,7 +321,7 @@ async function buildUniques(src, baseNames) {
   // Mutações Foulborn: único → mods que podem substituir um dos originais (ModFoulbornMap.lua).
   let foulborn = {};
   try {
-    foulborn = mapOf(parseReturn(await src.read('ModFoulbornMap.lua')));
+    if (config.foulborn) foulborn = mapOf(parseReturn(await src.read('ModFoulbornMap.lua')));
   } catch (err) {
     console.warn(`mutações Foulborn ignoradas: ${err.message}`);
   }
@@ -317,15 +353,18 @@ async function buildUniques(src, baseNames) {
     };
   }).filter((u, i, all) => {
     // Só para registrar quantos únicos ganharam mutações.
-    if (i === all.length - 1) console.log(`únicos com mutação Foulborn: ${withFoulborn}`);
+    if (config.foulborn && i === all.length - 1) console.log(`únicos com mutação Foulborn: ${withFoulborn}`);
     return true;
   });
 }
 
 // ---------------------------------------------------------------- mods com tier (por stat da trade)
 
-/** Uma entrada por (mod, stat): grupo, nome do afixo, tipo, nível, faixa média, pesos de spawn. */
-function collectMods(table, source, stats, tags) {
+/**
+ * Uma entrada por (mod, stat): grupo, nome do afixo, tipo, nível, faixa média, pesos de spawn.
+ * `defaultTags` troca o peso "default" por tags das bases a que o arquivo se refere.
+ */
+function collectMods(table, source, stats, tags, hashByText, defaultTags) {
   const entries = Object.keys(mapOf(table)).length ? Object.values(mapOf(table)) : listOf(table);
   for (const mod of entries) {
     const m = mapOf(mod);
@@ -352,7 +391,7 @@ function collectMods(table, source, stats, tags) {
       if (source === 'explicit' || source === 'corrupted') {
         const keys = listOf(m.weightKey);
         const vals = listOf(m.weightVal);
-        entry.w = keys.map((k, i) => [k, vals[i] ?? 0]);
+        entry.w = keys.flatMap((k, i) => (k === 'default' && defaultTags ? defaultTags : [k]).map((tag) => [tag, vals[i] ?? 0]));
       } else if (source === 'crafted') {
         entry.c = Object.keys(mapOf(m.types));
       }
@@ -380,15 +419,14 @@ export function templateKey(text) {
     .toLowerCase();
 }
 
-/** template do texto de cada linha com hash → hash (para ligar os crafted, que vêm sem hash). */
-const hashByText = {};
-
-async function buildMods(src) {
+async function buildMods(src, config) {
   const stats = {};
   const tags = {};
-  collectMods(parseReturn(await src.read('ModExplicit.lua')), 'explicit', stats, tags);
-  collectMods(parseReturn(await src.read('ModCorrupted.lua')), 'corrupted', stats, tags);
-  collectMods(parseReturn(await src.read('ModMaster.lua')), 'crafted', stats, tags);
+  /** template do texto de cada linha com hash → hash (para ligar os crafted, que vêm sem hash). */
+  const hashByText = {};
+  for (const [file, source, defaultTags] of config.modFiles) {
+    collectMods(parseReturn(await src.read(file)), source, stats, tags, hashByText, defaultTags);
+  }
   // Crafted sem hash: liga ao hash do explícito/corrompido de mesmo texto, quando houver.
   for (const key of Object.keys(stats)) {
     if (!key.startsWith('text:')) continue;
@@ -413,21 +451,27 @@ async function buildMods(src) {
 
 // ---------------------------------------------------------------- bases e gemas
 
-async function buildBases(src) {
+/** Tags de base que não valem para o que rola normalmente (mods só da árvore gênese do PoE2). */
+const NON_SPAWN_TAG = /^genesis_tree_/;
+
+async function buildBases(src, config) {
   const bases = {};
-  for (const file of BASE_FILES) {
+  for (const file of [...config.uniqueFiles, ...config.extraBaseFiles]) {
     let text;
     try {
       text = await src.read(`Bases/${file}.lua`);
     } catch {
       continue;
     }
-    for (const [name, table] of Object.entries(parseAssignments(text, 'itemBases'))) {
+    for (const [key, table] of Object.entries(parseAssignments(text, 'itemBases'))) {
       const b = mapOf(table);
+      // No PoE2 a chave é o caminho interno, e o mesmo nome pode ter uma versão fora de venda.
+      const name = typeof b.name === 'string' ? b.name : key;
+      if (bases[name] && mapOf(b.tags).not_for_sale === true) continue;
       bases[name] = {
         type: b.type ?? '',
         ...(b.subType ? { sub: b.subType } : {}),
-        tags: Object.entries(mapOf(b.tags)).filter(([, v]) => v === true).map(([k]) => k),
+        tags: Object.entries(mapOf(b.tags)).filter(([k, v]) => v === true && !NON_SPAWN_TAG.test(k)).map(([k]) => k),
         ...(b.influenceTags ? { infl: mapOf(b.influenceTags) } : {}),
         ...(typeof b.socketLimit === 'number' ? { sockets: b.socketLimit } : {}),
       };
@@ -450,7 +494,14 @@ async function buildGems(src) {
 // ---------------------------------------------------------------- main
 
 async function main() {
-  const src = await makeSource(parseArgs());
+  const args = parseArgs();
+  for (const game of args.games) await generate(game, args);
+}
+
+async function generate(game, args) {
+  const config = GAMES[game];
+  const src = await makeSource(config, args);
+  console.log(`== ${game}`);
   const meta = { source: src.version, generated: new Date().toISOString().slice(0, 10), license: 'Path of Building Community (MIT); item data (c) Grinding Gear Games' };
   await mkdir(OUT_DIR, { recursive: true });
 
@@ -460,17 +511,17 @@ async function main() {
     return file;
   };
 
-  const bases = await buildBases(src);
-  console.log(`bases: ${Object.keys(bases).length} → ${await write('bases-poe1.json', { bases })}`);
+  const bases = await buildBases(src, config);
+  console.log(`bases: ${Object.keys(bases).length} → ${await write(`bases-${game}.json`, { bases })}`);
 
-  const uniques = await buildUniques(src, new Set(Object.keys(bases)));
-  console.log(`únicos: ${uniques.length} (${uniques.filter((u) => u.generated).length} sem dados) → ${await write('uniques-poe1.json', { uniques })}`);
+  const uniques = await buildUniques(src, new Set(Object.keys(bases)), config);
+  console.log(`únicos: ${uniques.length} (${uniques.filter((u) => u.generated).length} sem dados) → ${await write(`uniques-${game}.json`, { uniques })}`);
 
-  const { stats, tags } = await buildMods(src);
-  console.log(`mods: ${Object.keys(stats).length} stats → ${await write('mods-poe1.json', { stats, tags })}`);
+  const { stats, tags } = await buildMods(src, config);
+  console.log(`mods: ${Object.keys(stats).length} stats → ${await write(`mods-${game}.json`, { stats, tags })}`);
 
   const gems = await buildGems(src);
-  console.log(`gemas: ${Object.keys(gems).length} → ${await write('gems-poe1.json', { gems })}`);
+  console.log(`gemas: ${Object.keys(gems).length} → ${await write(`gems-${game}.json`, { gems })}`);
   console.log(`fonte: ${src.version}`);
 }
 

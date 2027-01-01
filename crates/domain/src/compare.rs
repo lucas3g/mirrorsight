@@ -1,4 +1,4 @@
-//! Agrupa as listagens pelo veredito de upgrade em relação ao item do usuário (só PoE1).
+//! Agrupa as listagens pelo veredito de upgrade em relação ao item do usuário.
 //!
 //! Cada anúncio recebe duas avaliações independentes (ver [`crate::evaluation`]):
 //! - **upgrade** (MELHOR / PIOR / EQUIVALENTE), que decide o grupo: compara o conjunto de stats
@@ -13,19 +13,21 @@ use serde::{Deserialize, Serialize};
 use crate::evaluation::mods::evaluated_kind;
 use crate::evaluation::{compare_items, evaluate_item, BuildProfile, BuildSummary, GameKnowledge, ItemQuality, UpgradeVerdict, Verdict};
 use crate::item::{Affix, Item, Rarity};
+use crate::item_class::{canonical, is_jewel};
 use crate::price::{CurrencyRates, Listing};
-use crate::GameVersion;
 
-/// Tipo de afixo cujo slot livre valoriza o item, por classe (nomes do PoE1).
+/// Tipo de afixo cujo slot livre valoriza o item, por classe (nomes dos dois jogos).
 pub fn valued_affix(item_class: &str) -> Option<Affix> {
     const SUFFIX: &[&str] = &[
         "Helmets", "Gloves", "Boots", "Rings", "Amulets", "Belts", "Claws", "Daggers", "Rune Daggers", "Quivers",
-        "One Hand Swords", "Thrusting One Hand Swords",
+        "One Hand Swords", "Thrusting One Hand Swords", "Foci",
     ];
     const PREFIX: &[&str] = &[
         "Body Armours", "Shields", "Wands", "Sceptres", "Bows", "Two Hand Swords", "One Hand Axes", "Two Hand Axes",
-        "One Hand Maces", "Two Hand Maces", "Staves", "Warstaves",
+        "One Hand Maces", "Two Hand Maces", "Staves", "Warstaves", "Bucklers", "Quarterstaves", "Spears", "Flails",
+        "Crossbows", "Talismans", "Traps",
     ];
+    let item_class = canonical(item_class);
     if SUFFIX.contains(&item_class) {
         Some(Affix::Suffix)
     } else if PREFIX.contains(&item_class) {
@@ -35,9 +37,10 @@ pub fn valued_affix(item_class: &str) -> Option<Affix> {
     }
 }
 
-/// Quantos slots de cada tipo a raridade permite (PoE1). `None` fora de Rare/Magic.
-pub const fn affix_limit(rarity: Rarity) -> Option<u32> {
+/// Quantos slots de cada tipo a raridade permite. `None` fora de Rare/Magic.
+pub fn affix_limit(rarity: Rarity, item_class: &str) -> Option<u32> {
     match rarity {
+        Rarity::Rare if is_jewel(item_class) => Some(2),
         Rarity::Rare => Some(3),
         Rarity::Magic => Some(1),
         _ => None,
@@ -89,7 +92,6 @@ pub struct ListingGroup {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum SingleReason {
-    Poe2,
     Rarity,
     Class { class: String },
     NoStatus,
@@ -107,7 +109,6 @@ pub enum ListingComparison {
 
 /// Compara cada listagem com o item do usuário e monta os grupos.
 pub fn compare_listings(
-    game: GameVersion,
     mine: &Item,
     listings: &[Listing],
     rates: &CurrencyRates,
@@ -115,9 +116,6 @@ pub fn compare_listings(
     profile: &BuildProfile,
 ) -> ListingComparison {
     let single = |reason| ListingComparison::Single { reason };
-    if game == GameVersion::Poe2 {
-        return single(SingleReason::Poe2);
-    }
     if !matches!(mine.rarity, Rarity::Rare | Rarity::Magic | Rarity::Unique) {
         return single(SingleReason::Rarity);
     }
@@ -127,6 +125,7 @@ pub fn compare_listings(
     if !has_stats(mine) {
         return single(SingleReason::NoStatus);
     }
+    let class = canonical(&mine.item_class);
     let you = ItemStatus { quality: evaluate_item(mine, knowledge), build: profile.summary(), data_source: knowledge.source() };
 
     let order = [GroupKind::Worse, GroupKind::Equal, GroupKind::Better, GroupKind::NotComparable, GroupKind::NoItem];
@@ -134,7 +133,7 @@ pub fn compare_listings(
     for (index, listing) in listings.iter().enumerate() {
         let (kind, detail) = match &listing.item {
             None => (GroupKind::NoItem, None),
-            Some(item) if item.item_class != mine.item_class || !has_stats(item) => (GroupKind::NotComparable, None),
+            Some(item) if canonical(&item.item_class) != class || !has_stats(item) => (GroupKind::NotComparable, None),
             Some(item) => {
                 let upgrade = compare_items(mine, item, profile, knowledge);
                 let kind = match upgrade.verdict {
@@ -201,7 +200,7 @@ mod tests {
     fn grouped(mine: &Item, listings: &[Listing]) -> (ItemStatus, Vec<ListingGroup>) {
         let k = fake_knowledge();
         let profile = BuildProfile::generic(k.rules());
-        match compare_listings(GameVersion::Poe1, mine, listings, &rates(), &k, &profile) {
+        match compare_listings(mine, listings, &rates(), &k, &profile) {
             ListingComparison::Grouped { you, groups } => (you, groups),
             ListingComparison::Single { reason } => panic!("esperava agrupado: {reason:?}"),
         }
@@ -218,6 +217,22 @@ mod tests {
             .find(|e| e.index == index)
             .and_then(|e| e.detail.clone())
             .expect("detalhe")
+    }
+
+    #[test]
+    fn poe2_class_names_from_the_listing_are_comparable() {
+        // A trade do PoE2 chama de "Tower Shield" o que o jogo chama de "Shields".
+        assert_eq!(valued_affix("Quarterstaff"), Some(Affix::Prefix));
+        assert_eq!(affix_limit(Rarity::Rare, "Jewels"), Some(2));
+        let mut shield = mine();
+        shield.item_class = "Shields".into();
+        let mut listed = shield.clone();
+        listed.item_class = "Ezomyte Tower Shield".into();
+        let k = fake_knowledge();
+        let profile = BuildProfile::generic(k.rules());
+        let out = compare_listings(&shield, &[listing(1.0, "chaos", Some(listed))], &rates(), &k, &profile);
+        let ListingComparison::Grouped { groups, .. } = out else { panic!("esperava agrupado") };
+        assert_eq!(groups.iter().find(|g| g.kind == GroupKind::Equal).map(|g| g.entries.len()), Some(1));
     }
 
     #[test]
@@ -318,22 +333,21 @@ mod tests {
     fn single_list_cases() {
         let k = fake_knowledge();
         let profile = BuildProfile::generic(k.rules());
-        let reason = |game, item: &Item| match compare_listings(game, item, &[], &rates(), &k, &profile) {
+        let reason = |item: &Item| match compare_listings(item, &[], &rates(), &k, &profile) {
             ListingComparison::Single { reason } => reason,
             ListingComparison::Grouped { .. } => panic!("esperava lista única"),
         };
-        assert_eq!(reason(GameVersion::Poe2, &mine()), SingleReason::Poe2);
 
         let mut normal = mine();
         normal.rarity = Rarity::Normal;
-        assert_eq!(reason(GameVersion::Poe1, &normal), SingleReason::Rarity);
+        assert_eq!(reason(&normal), SingleReason::Rarity);
 
         let mut map = mine();
         map.item_class = "Maps".into();
-        assert_eq!(reason(GameVersion::Poe1, &map), SingleReason::Class { class: "Maps".into() });
+        assert_eq!(reason(&map), SingleReason::Class { class: "Maps".into() });
 
         let empty = rare_gloves(vec![], (0, 0));
-        assert_eq!(reason(GameVersion::Poe1, &empty), SingleReason::NoStatus);
+        assert_eq!(reason(&empty), SingleReason::NoStatus);
     }
 
     #[test]

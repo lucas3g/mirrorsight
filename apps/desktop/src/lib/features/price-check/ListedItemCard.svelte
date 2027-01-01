@@ -16,7 +16,7 @@
 
   /**
    * Detalhe do item de uma listagem, exibido ao passar o mouse no olho.
-   * Na listagem agrupada (PoE1) recebe o grupo e a avaliação do anúncio: o bloco Upgrade
+   * Na listagem agrupada recebe o grupo e a avaliação do anúncio: o bloco Upgrade
    * (para a build) e o bloco Qualidade (independente da build) — um anúncio pode ter rolls
    * excelentes e ainda assim ser PIOR para você.
    */

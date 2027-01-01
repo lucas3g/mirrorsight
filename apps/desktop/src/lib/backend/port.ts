@@ -49,9 +49,9 @@ export interface Backend {
   upsertPreset(preset: ModPreset): Promise<ModPreset[]>;
   deletePreset(id: string): Promise<void>;
   /** Builds salvos do Path of Building (pasta padrão em Documentos). */
-  listPobBuilds(): Promise<BuildFile[]>;
+  listPobBuilds(game: GameVersion): Promise<BuildFile[]>;
   /** O que a avaliação entende de um build com os sets escolhidos (`null` = ativo no PoB), e os sets. */
-  pobBuildDetails(path: string, itemSet: string | null, skillSet: string | null): Promise<BuildDetails>;
+  pobBuildDetails(game: GameVersion, path: string, itemSet: string | null, skillSet: string | null): Promise<BuildDetails>;
 
   /** Qual janela está rodando este frontend. */
   windowRole(): WindowRole;

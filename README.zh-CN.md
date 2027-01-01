@@ -39,7 +39,7 @@ Mirrorsight 是一个覆盖在《流放之路》(Path of Exile) 之上的轻量�
 | 🧮 **智能估价** | 最低价、中位数和最高价，并根据挂单数量给出可信度指示。 |
 | 💡 **建议价格** | *买入* (p25)、*公道* (p50)、*卖出* (p75) 百分位，一键复制 `~b/o` 标价备注。 |
 | 🎛️ **可编辑的词缀筛选** | 开关词缀、查看词缀等级 (T1…T*n*) 与数值区间、调整最小/最大值、使用浮动比例滑块、按文本搜索添加词缀（含伪属性）。 |
-| 🧠 **物品评估（PoE 1）** | 每条挂单都有两项独立评估：针对你构筑的**升级**判断（更好 / 更差 / 相当，比较整体属性组合、抗性上限以及你 Path of Building 构筑的属性需求）和**物品品质**（0–100，依据阶级、数值与制作潜力；传奇物品按真实数值范围）。数据不足的词缀标记为*无法判断*，绝不视为满值。挂单按 更好 / 相当 / 更差 分组，眼睛图标会显示具体哪些属性发生变化。 |
+| 🧠 **物品评估** | 每条挂单都有两项独立评估：针对你构筑的**升级**判断（更好 / 更差 / 相当，比较整体属性组合、抗性上限以及你 Path of Building 构筑的属性需求）和**物品品质**（0–100，依据阶级、数值与制作潜力；传奇物品按真实数值范围）。数据不足的词缀标记为*无法判断*，绝不视为满值。挂单按 更好 / 相当 / 更差 分组，眼睛图标会显示具体哪些属性发生变化。 |
 | 💾 **预设** | 按游戏保存常用的筛选组合并重复使用。 |
 | 📊 **价格分布图** | 挂单价格直方图，标注 p25 / p50 / p75。 |
 | 💰 **批量通货** | 通货和可堆叠物品通过批量兑换查价（单价、库存、卖家）。 |
@@ -170,7 +170,7 @@ crates/domain          实体、纯业务规则与端口 (traits)。无 I/O。
 crates/parser          Ctrl+C / Ctrl+Alt+C 文本 → Item（词缀与交易 API 属性匹配）
 crates/application     用例（查价、从游戏复制物品、设置、赛季）
 crates/infrastructure  适配器：交易 API + 速率限制器、poe.ninja、Win32、剪贴板、设置、PoB 构筑
-crates/gamedata        内置的 PoE 1 知识库（传奇、阶级、基底、宝石）+ 评估规则
+crates/gamedata        内置的各游戏知识库（传奇、阶级、基底、宝石）+ 评估规则
 apps/desktop/src-tauri 组合根、命令、快捷键、悬浮窗、托盘
 apps/desktop/src       Svelte 5 界面；仅通过 `Backend` 端口与后端通信
                        （适配器：真实 Tauri 与浏览器演示）
@@ -181,8 +181,8 @@ apps/desktop/src       Svelte 5 界面；仅通过 `Backend` 端口与后端通�
 - **交易 API 属性**（解析器依赖它识别词缀）：
   `node tools/stats/update-stats.mjs` → 更新 `crates/parser/data/stats-*.tsv`。
 - **物品知识库**（传奇数值范围、变体、词缀阶级、基底、宝石标签）来自最新的 Path of Building 版本：
-  `node tools/gamedata/update-gamedata.mjs` → 更新 `crates/gamedata/data/*.json`（`--local "<PoB 目录>"` 改为读取本地安装）。
-  权重、协同与阈值位于 `crates/gamedata/data/rules-poe1.json`，需手动编辑。之后运行 `cargo test`。
+  `node tools/gamedata/update-gamedata.mjs` → 更新 `crates/gamedata/data/*.json`（`--game poe1 --local "<PoB 目录>"` 改为读取本地安装）。
+  权重、协同与阈值位于 `crates/gamedata/data/rules-<poe1|poe2>.json`，需手动编辑。之后运行 `cargo test`。
 - **通货图标**：从本地游戏安装目录提取到
   `apps/desktop/public/assets/currency/`（PNG + `manifest.json`）。
 

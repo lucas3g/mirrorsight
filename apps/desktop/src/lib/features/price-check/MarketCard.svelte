@@ -48,7 +48,7 @@
     new Set((priceCheck.output?.filters.stats ?? []).filter((s) => s.enabled).map((s) => statKey(s.trade_id))),
   );
 
-  // ---------- Agrupamento por status (PoE1) ----------
+  // ---------- Agrupamento por status ----------
   const cmp = $derived(phase.kind === 'loading' ? null : (priceCheck.output?.comparison ?? null));
   const grouped = $derived(cmp?.mode === 'grouped' ? cmp : null);
   const singleNotice = $derived(cmp?.mode === 'single' ? singleListText(cmp.reason) : null);

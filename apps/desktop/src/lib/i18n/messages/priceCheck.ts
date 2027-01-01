@@ -87,7 +87,7 @@ interface PriceCheckMessages {
   listedAgo: (age: string) => string;
   listedNow: string;
 
-  // ---------- Agrupamento por status (PoE1) ----------
+  // ---------- Agrupamento por status ----------
   groupWorse: string;
   groupEqual: string;
   groupBetter: string;
@@ -111,7 +111,6 @@ interface PriceCheckMessages {
   /** Título da marca P/S de cada mod. */
   affixTitle: { prefix: string; suffix: string };
   inCommon: string;
-  singleListPoe2: string;
   singleListRarity: string;
   singleListClass: (cls: string) => string;
   singleListNoStatus: string;
@@ -250,7 +249,6 @@ export const priceCheckMsgs = defineMessages<PriceCheckMessages>({
     yourItem: 'Seu item',
     affixTitle: { prefix: 'Prefix', suffix: 'Suffix' },
     inCommon: 'Em comum com o seu item',
-    singleListPoe2: 'Lista única: o agrupamento por status só existe no Path of Exile 1.',
     singleListRarity: 'Lista única: o agrupamento só vale para itens Raros, Mágicos ou Únicos.',
     singleListClass: (cls) => `Lista única: o agrupamento não está disponível para ${cls}.`,
     singleListNoStatus: "Lista única: não deu para ler os mods do seu item. Copie de novo com Ctrl+C sobre o item.",
@@ -377,7 +375,6 @@ export const priceCheckMsgs = defineMessages<PriceCheckMessages>({
     yourItem: 'Your item',
     affixTitle: { prefix: 'Prefix', suffix: 'Suffix' },
     inCommon: 'In common with your item',
-    singleListPoe2: 'Single list: grouping by status is only available in Path of Exile 1.',
     singleListRarity: 'Single list: grouping only applies to Rare, Magic or Unique items.',
     singleListClass: (cls) => `Single list: grouping isn't available for ${cls}.`,
     singleListNoStatus: "Single list: couldn't read your item's mods. Copy it again with Ctrl+C over the item.",
@@ -504,7 +501,6 @@ export const priceCheckMsgs = defineMessages<PriceCheckMessages>({
     yourItem: 'Tu ítem',
     affixTitle: { prefix: 'Prefijo', suffix: 'Sufijo' },
     inCommon: 'En común con tu ítem',
-    singleListPoe2: 'Lista única: la agrupación por estado solo existe en Path of Exile 1.',
     singleListRarity: 'Lista única: la agrupación solo aplica a ítems raros, mágicos o únicos.',
     singleListClass: (cls) => `Lista única: la agrupación no está disponible para ${cls}.`,
     singleListNoStatus: "Lista única: no se pudieron leer los mods de tu ítem. Cópialo de nuevo con Ctrl+C sobre el ítem.",
@@ -631,7 +627,6 @@ export const priceCheckMsgs = defineMessages<PriceCheckMessages>({
     yourItem: 'Dein Item',
     affixTitle: { prefix: 'Präfix', suffix: 'Suffix' },
     inCommon: 'Gemeinsam mit deinem Item',
-    singleListPoe2: 'Einzelliste: Die Gruppierung nach Status gibt es nur in Path of Exile 1.',
     singleListRarity: 'Einzelliste: Die Gruppierung gilt nur für seltene, magische oder einzigartige Items.',
     singleListClass: (cls) => `Einzelliste: Für ${cls} ist keine Gruppierung verfügbar.`,
     singleListNoStatus: "Einzelliste: Die Mods deines Items konnten nicht gelesen werden. Kopiere es erneut mit Strg+C über dem Item.",
@@ -758,7 +753,6 @@ export const priceCheckMsgs = defineMessages<PriceCheckMessages>({
     yourItem: '你的物品',
     affixTitle: { prefix: '前缀', suffix: '后缀' },
     inCommon: '与你的物品共同',
-    singleListPoe2: '单一列表：按状态分组仅适用于 Path of Exile 1。',
     singleListRarity: '单一列表：分组仅适用于稀有、魔法或传奇物品。',
     singleListClass: (cls) => `单一列表：${cls} 不支持分组。`,
     singleListNoStatus: "单一列表：无法读取你物品的词缀。请将鼠标放在物品上再按一次 Ctrl+C。",
@@ -885,7 +879,6 @@ export const priceCheckMsgs = defineMessages<PriceCheckMessages>({
     yourItem: 'あなたのアイテム',
     affixTitle: { prefix: 'プレフィックス', suffix: 'サフィックス' },
     inCommon: 'あなたのアイテムと共通',
-    singleListPoe2: '単一リスト：ステータス別のグループ化は Path of Exile 1 のみです。',
     singleListRarity: '単一リスト：グループ化はレア、マジック、ユニークアイテムのみです。',
     singleListClass: (cls) => `単一リスト：${cls} ではグループ化を利用できません。`,
     singleListNoStatus: "単一リスト：アイテムの MOD を読み取れませんでした。アイテムにカーソルを合わせてもう一度 Ctrl+C を押してください。",
@@ -1012,7 +1005,6 @@ export const priceCheckMsgs = defineMessages<PriceCheckMessages>({
     yourItem: '내 아이템',
     affixTitle: { prefix: '접두어', suffix: '접미어' },
     inCommon: '내 아이템과 공통',
-    singleListPoe2: '단일 목록: 상태별 그룹은 Path of Exile 1에서만 제공됩니다.',
     singleListRarity: '단일 목록: 그룹은 희귀, 마법 또는 고유 아이템에만 적용됩니다.',
     singleListClass: (cls) => `단일 목록: ${cls}에는 그룹을 사용할 수 없습니다.`,
     singleListNoStatus: "단일 목록: 아이템의 옵션을 읽지 못했습니다. 아이템 위에서 Ctrl+C로 다시 복사하세요.",
