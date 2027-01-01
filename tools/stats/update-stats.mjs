@@ -7,6 +7,9 @@
  * Formato (UTF-8, uma linha por stat):  grupo \t id \t texto
  * Quebras de linha do texto viram a sequência literal "\n".
  *
+ * A API tem stats diferentes com o mesmo texto (ex.: o "increased Critical Hit Chance" de armas
+ * e o dos demais itens): todos os ids entram, na ordem da API, e a busca aceita qualquer um.
+ *
  * Uso:  node tools/stats/update-stats.mjs
  * Rode a cada liga nova (ou quando o parser não reconhecer mods novos).
  */
@@ -35,7 +38,8 @@ async function build({ name, url }) {
 
   const seen = new Set();
   const lines = [];
-  let duplicates = 0;
+  const texts = new Set();
+  let sameText = 0;
   let withOptions = 0;
 
   for (const group of result) {
@@ -47,19 +51,18 @@ async function build({ name, url }) {
         continue;
       }
       const text = entry.text.replaceAll('\r', '').replaceAll('\n', '\\n');
+      if (seen.has(entry.id)) continue;
+      seen.add(entry.id);
       const key = `${group.id}\t${text}`;
-      if (seen.has(key)) {
-        duplicates++;
-        continue;
-      }
-      seen.add(key);
+      if (texts.has(key)) sameText++;
+      texts.add(key);
       lines.push(`${group.id}\t${entry.id}\t${text}`);
     }
   }
 
   const file = join(OUT_DIR, `stats-${name}.tsv`);
   await writeFile(file, lines.join('\n') + '\n', 'utf8');
-  console.log(`${name}: ${lines.length} stats (${duplicates} duplicados, ${withOptions} com opção ignorados) → ${file}`);
+  console.log(`${name}: ${lines.length} stats (${sameText} com texto repetido, ${withOptions} com opção ignorados) → ${file}`);
 }
 
 /**

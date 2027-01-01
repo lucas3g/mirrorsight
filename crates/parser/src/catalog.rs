@@ -22,10 +22,16 @@ pub struct CatalogStat {
 }
 
 /// Mapa grupo → (template com `#` → id da trade API), mais a lista plana na ordem do TSV.
+///
+/// A API tem stats diferentes com o mesmo texto (o "increased Critical Hit Chance" de armas não é
+/// o dos elmos). O primeiro id representa o texto; os demais ficam em `same_text`, para a busca
+/// aceitar qualquer um deles.
 #[derive(Debug, Default)]
 pub struct StatCatalog {
     groups: HashMap<String, HashMap<String, String>>,
     entries: Vec<CatalogStat>,
+    /// Id → todos os ids com o mesmo texto no grupo (ele incluído). Só para textos repetidos.
+    same_text: HashMap<String, Vec<String>>,
 }
 
 impl StatCatalog {
@@ -33,6 +39,7 @@ impl StatCatalog {
     pub fn from_tsv(tsv: &str) -> Self {
         let mut groups: HashMap<String, HashMap<String, String>> = HashMap::new();
         let mut entries = Vec::new();
+        let mut repeated: HashMap<(String, String), Vec<String>> = HashMap::new();
         for line in tsv.lines() {
             let mut cols = line.splitn(3, '\t');
             let (Some(group), Some(id), Some(text)) = (cols.next(), cols.next(), cols.next()) else {
@@ -40,18 +47,30 @@ impl StatCatalog {
             };
             let text = text.replace("\\n", "\n");
             // Mesmo critério de dedupe dos grupos: o primeiro id de cada texto vence.
-            if let Entry::Vacant(slot) = groups.entry(group.to_owned()).or_default().entry(text.clone()) {
-                slot.insert(id.to_owned());
-                if let Some(kind) = kind_of(group) {
-                    entries.push(CatalogStat {
-                        trade_id: id.to_owned(),
-                        text,
-                        kind,
-                    });
+            match groups.entry(group.to_owned()).or_default().entry(text.clone()) {
+                Entry::Vacant(slot) => {
+                    slot.insert(id.to_owned());
+                    if let Some(kind) = kind_of(group) {
+                        entries.push(CatalogStat {
+                            trade_id: id.to_owned(),
+                            text,
+                            kind,
+                        });
+                    }
+                }
+                Entry::Occupied(first) => {
+                    let ids = repeated.entry((group.to_owned(), text)).or_insert_with(|| vec![first.get().clone()]);
+                    if !ids.iter().any(|known| known == id) {
+                        ids.push(id.to_owned());
+                    }
                 }
             }
         }
-        Self { groups, entries }
+        let same_text = repeated
+            .into_values()
+            .flat_map(|ids| ids.clone().into_iter().map(move |id| (id, ids.clone())))
+            .collect();
+        Self { groups, entries, same_text }
     }
 
     /// Catálogo embutido do jogo, construído uma única vez por processo.
@@ -69,6 +88,11 @@ impl StatCatalog {
             .get(group_of(kind))
             .and_then(|g| g.get(template))
             .map(String::as_str)
+    }
+
+    /// Ids com o mesmo texto de `trade_id`, ele incluído; vazio quando o texto é só dele.
+    pub fn same_text(&self, trade_id: &str) -> &[String] {
+        self.same_text.get(trade_id).map_or(&[], Vec::as_slice)
     }
 
     /// Todos os stats conhecidos (grupos que a UI entende), sem duplicatas por texto.
@@ -135,6 +159,22 @@ mod tests {
     fn restores_multiline_text() {
         let c = StatCatalog::from_tsv("explicit\texplicit.x\tLine one\\nLine two\n");
         assert_eq!(c.lookup(ModifierKind::Explicit, "Line one\nLine two"), Some("explicit.x"));
+    }
+
+    #[test]
+    fn stats_with_the_same_text_know_each_other() {
+        let c = StatCatalog::from_tsv(
+            "explicit\texplicit.a\t#% crit\nexplicit\texplicit.b\t#% crit\nfractured\tfractured.a\t#% crit\nexplicit\texplicit.c\tÚnico\n",
+        );
+        assert_eq!(c.lookup(ModifierKind::Explicit, "#% crit"), Some("explicit.a"));
+        assert_eq!(c.same_text("explicit.b"), ["explicit.a", "explicit.b"]);
+        // Outro grupo ou texto sem repetição: nada a acrescentar.
+        assert!(c.same_text("fractured.a").is_empty());
+        assert!(c.same_text("explicit.c").is_empty());
+
+        // O crítico de armas e o dos demais itens do PoE2.
+        let ids = StatCatalog::embedded(GameVersion::Poe2).same_text("explicit.stat_587431675");
+        assert!(ids.iter().any(|id| id == "explicit.stat_2375316951"), "{ids:?}");
     }
 
     #[test]

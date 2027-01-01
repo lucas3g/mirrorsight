@@ -19,7 +19,7 @@
   import ListedItemCard from './ListedItemCard.svelte';
   import QualityChip from './QualityChip.svelte';
   import { GROUP_PREVIEW, singleListText } from './groups';
-  import { displayIndices } from './modOrder';
+  import { displayIndices, statKey } from './modOrder';
 
   /**
    * Cartão de mercado: abas Listagens / Distribuição.
@@ -43,9 +43,9 @@
     priceCheck.filters ? `${priceCheck.filters.online_only ? pm.scopeOnline : pm.scopeAll} · ${settings.current?.league ?? '—'}` : '',
   );
 
-  /** trade_ids dos filtros ativos na última busca: marcam mods "que batem" no card. */
+  /** Stats (`statKey`) dos filtros ativos na última busca: marcam mods "que batem" no card. */
   const matchedIds = $derived(
-    new Set((priceCheck.output?.filters.stats ?? []).filter((s) => s.enabled).map((s) => s.trade_id)),
+    new Set((priceCheck.output?.filters.stats ?? []).filter((s) => s.enabled).map((s) => statKey(s.trade_id))),
   );
 
   // ---------- Agrupamento por status (PoE1) ----------
@@ -74,21 +74,10 @@
       : em.genericWeights,
   );
   /**
-   * Mods do seu item: destacam os mods em comum no card do olho. Fractured e explicit são o
-   * mesmo stat ("fractured.stat_1" ≡ "explicit.stat_1"): os dois ids entram no conjunto.
+   * Stats (`statKey`) do seu item: destacam os mods em comum no card do olho, seja o mod
+   * explícito, fractured ou crafted.
    */
-  const yourIds = $derived.by(() => {
-    const ids = new Set<string>();
-    for (const m of priceCheck.output?.item.modifiers ?? []) {
-      ids.add(m.trade_id);
-      const stat = m.trade_id.match(/^(?:explicit|fractured)\.(.+)$/)?.[1];
-      if (stat) {
-        ids.add(`explicit.${stat}`);
-        ids.add(`fractured.${stat}`);
-      }
-    }
-    return ids;
-  });
+  const yourIds = $derived(new Set((priceCheck.output?.item.modifiers ?? []).map((m) => statKey(m.trade_id))));
   /** trade_ids do seu item na ordem do editor: o card do olho alinha os mods do anúncio a ela. */
   const yourOrder = $derived.by(() => {
     const stats = priceCheck.filters?.stats ?? [];
@@ -147,7 +136,8 @@
       : 0;
     // Cabeçalho + nota + chips de crafting + rodapé; cada mod ocupa até duas linhas.
     const qualityHeight = detail ? 120 + detail.quality.mods.length * 30 : 0;
-    const modsHeight = detail ? 0 : (listings[index]?.item?.modifiers.length ?? 0) * 24;
+    const listed = listings[index]?.item;
+    const modsHeight = detail ? 0 : (listed?.modifiers.length ?? 0) * 24 + (listed?.properties?.length ?? 0) * 18;
     const estimated = 120 + modsHeight + upgradeHeight + qualityHeight;
     const top = Math.max(8, Math.min(rowRect.top + rowRect.height / 2 - estimated / 2, window.innerHeight - estimated - 8));
     peek = { index, left, top, entry };
@@ -397,6 +387,7 @@
     detail={peek.entry?.detail ?? undefined}
     {yourIds}
     {yourOrder}
+    yourProperties={priceCheck.output?.item.properties ?? []}
     {buildName}
     left={peek.left}
     top={peek.top}

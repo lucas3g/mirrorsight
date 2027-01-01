@@ -12,6 +12,7 @@ import type {
   SuggestedLevel,
 } from '$lib/types';
 import { divineRateOf, itemIconOf } from '$lib/pricing';
+import { findSaved } from '$lib/features/price-check/modOrder';
 import { history } from './history.svelte';
 import { settings } from './settings.svelte';
 
@@ -281,15 +282,17 @@ class PriceCheckStore {
   applyPreset(preset: ModPreset): number {
     const stats = this.filters?.stats;
     if (!stats) return 0;
+    const applied = new Set<unknown>();
     for (const s of stats) {
-      const saved = preset.mods.find((m) => m.trade_id === s.trade_id);
+      const saved = findSaved(preset.mods, s);
+      if (saved) applied.add(saved);
       s.enabled = !!saved;
       if (saved?.min !== null && saved?.min !== undefined) s.min = saved.min;
       if (saved?.max !== null && saved?.max !== undefined) s.max = saved.max;
     }
     this.presetId = preset.id;
     this.markDirty();
-    return preset.mods.filter((m) => !stats.some((s) => s.trade_id === m.trade_id)).length;
+    return preset.mods.filter((m) => !applied.has(m)).length;
   }
 
   private async run(filters: SearchFilters | undefined): Promise<void> {

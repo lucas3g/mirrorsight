@@ -3,10 +3,16 @@
 use serde_json::{json, Map, Value};
 
 use mirrorsight_domain::item::{Item, Rarity, PROPERTY_PREFIX};
-use mirrorsight_domain::search::SearchFilters;
+use mirrorsight_domain::search::{SearchFilters, StatFilter};
 use mirrorsight_domain::GameVersion;
 
-pub fn build(game: GameVersion, item: &Item, filters: &SearchFilters) -> Value {
+/// `same_text`: ids da trade com o mesmo texto de um stat (ver `ItemParser::same_text_stats`).
+pub fn build(
+    game: GameVersion,
+    item: &Item,
+    filters: &SearchFilters,
+    same_text: impl Fn(&str) -> Vec<String>,
+) -> Value {
     let mut query = Map::new();
     query.insert(
         "status".into(),
@@ -35,11 +41,22 @@ pub fn build(game: GameVersion, item: &Item, filters: &SearchFilters) -> Value {
         .iter()
         .filter(|s| s.enabled)
         .partition(|s| s.trade_id.starts_with(PROPERTY_PREFIX));
-    let stats: Vec<Value> = mods
-        .iter()
-        .map(|s| json!({ "id": s.trade_id, "value": range(s.min, s.max), "disabled": false }))
-        .collect();
-    query.insert("stats".into(), json!([{ "type": "and", "filters": stats }]));
+    let stat = |id: &str, s: &StatFilter| json!({ "id": id, "value": range(s.min, s.max), "disabled": false });
+    let mut required = Vec::new();
+    // Textos que a trade repete em vários stats: um grupo "ao menos 1 destes" para cada mod.
+    let mut any_of = Vec::new();
+    for s in mods {
+        let ids = same_text(&s.trade_id);
+        if ids.len() > 1 {
+            let filters: Vec<Value> = ids.iter().map(|id| stat(id, s)).collect();
+            any_of.push(json!({ "type": "count", "value": { "min": 1 }, "filters": filters }));
+        } else {
+            required.push(stat(&s.trade_id, s));
+        }
+    }
+    let mut stats = vec![json!({ "type": "and", "filters": required })];
+    stats.extend(any_of);
+    query.insert("stats".into(), Value::Array(stats));
 
     let mut groups = Map::new();
     // Defesas/DPS: grupos de filtro próprios (PoE2 junta tudo em `equipment_filters`).
@@ -185,7 +202,7 @@ mod tests {
 
     #[test]
     fn rare_query_has_type_rarity_and_only_enabled_stats() {
-        let q = build(GameVersion::Poe1, &item(Rarity::Rare), &filters());
+        let q = build(GameVersion::Poe1, &item(Rarity::Rare), &filters(), |_| vec![]);
         assert_eq!(q["query"]["type"], "Sorcerer Gloves");
         assert!(q["query"].get("name").is_none());
         assert_eq!(q["query"]["status"]["option"], "online");
@@ -201,8 +218,26 @@ mod tests {
     }
 
     #[test]
+    fn stats_with_repeated_text_accept_any_of_the_ids() {
+        let mut f = filters();
+        f.stats[1].enabled = true;
+        let same = |id: &str| if id == "explicit.a" { vec!["explicit.a".to_owned(), "explicit.a2".to_owned()] } else { vec![] };
+        let q = build(GameVersion::Poe2, &item(Rarity::Rare), &f, same);
+        let stats = q["query"]["stats"].as_array().unwrap();
+        assert_eq!(stats.len(), 2);
+        // O outro mod continua obrigatório.
+        assert_eq!(stats[0]["type"], "and");
+        assert_eq!(stats[0]["filters"].as_array().unwrap().len(), 1);
+        assert_eq!(stats[0]["filters"][0]["id"], "explicit.b");
+        assert_eq!((&stats[1]["type"], &stats[1]["value"]["min"]), (&json!("count"), &json!(1)));
+        let ids: Vec<&Value> = stats[1]["filters"].as_array().unwrap().iter().map(|s| &s["id"]).collect();
+        assert_eq!(ids, ["explicit.a", "explicit.a2"]);
+        assert_eq!(stats[1]["filters"][1]["value"]["min"], 70.0);
+    }
+
+    #[test]
     fn unique_searches_by_name_and_poe2_has_no_links() {
-        let q = build(GameVersion::Poe2, &item(Rarity::Unique), &filters());
+        let q = build(GameVersion::Poe2, &item(Rarity::Unique), &filters(), |_| vec![]);
         assert_eq!(q["query"]["name"], "Doom Grip");
         assert_eq!(q["query"]["filters"]["type_filters"]["filters"]["rarity"]["option"], "unique");
         assert!(q["query"]["filters"].get("socket_filters").is_none());
@@ -212,10 +247,10 @@ mod tests {
     fn foulborn_unique_uses_mutated_filter() {
         let mut it = item(Rarity::Unique);
         it.foulborn = true;
-        let q = build(GameVersion::Poe1, &it, &filters());
+        let q = build(GameVersion::Poe1, &it, &filters(), |_| vec![]);
         assert_eq!(q["query"]["name"], "Doom Grip");
         assert_eq!(q["query"]["filters"]["misc_filters"]["filters"]["mutated"]["option"], "true");
-        let q = build(GameVersion::Poe1, &item(Rarity::Unique), &filters());
+        let q = build(GameVersion::Poe1, &item(Rarity::Unique), &filters(), |_| vec![]);
         assert!(q["query"]["filters"]["misc_filters"]["filters"].get("mutated").is_none());
     }
 
@@ -224,7 +259,7 @@ mod tests {
         let mut it = item(Rarity::Gem);
         it.base_type = "Kinetic Blast".into();
         it.discriminator = Some("alt_x".into());
-        let q = build(GameVersion::Poe1, &it, &filters());
+        let q = build(GameVersion::Poe1, &it, &filters(), |_| vec![]);
         assert_eq!(q["query"]["type"]["option"], "Kinetic Blast");
         assert_eq!(q["query"]["type"]["discriminator"], "alt_x");
     }
@@ -236,7 +271,7 @@ mod tests {
         it.trade_type = Some("10021".into());
         it.discriminator = Some("blighted".into());
         it.map_tier = Some(13);
-        let q = build(GameVersion::Poe1, &it, &filters());
+        let q = build(GameVersion::Poe1, &it, &filters(), |_| vec![]);
         assert_eq!(q["query"]["type"]["option"], "10021");
         assert_eq!(q["query"]["type"]["discriminator"], "blighted");
         let map = &q["query"]["filters"]["map_filters"]["filters"];
@@ -249,7 +284,7 @@ mod tests {
         let mut it = item(Rarity::Normal);
         it.base_type = "Blight-ravaged Map".into();
         it.discriminator = Some("uberblighted".into());
-        let q = build(GameVersion::Poe1, &it, &filters());
+        let q = build(GameVersion::Poe1, &it, &filters(), |_| vec![]);
         assert!(q["query"].get("type").is_none());
         assert_eq!(q["query"]["filters"]["map_filters"]["filters"]["map_uberblighted"]["option"], "true");
     }
@@ -259,7 +294,7 @@ mod tests {
         let mut f = filters();
         f.stats[0].min = Some(130.0);
         f.stats[0].max = Some(144.0);
-        let q = build(GameVersion::Poe1, &item(Rarity::Rare), &f);
+        let q = build(GameVersion::Poe1, &item(Rarity::Rare), &f, |_| vec![]);
         let value = &q["query"]["stats"][0]["filters"][0]["value"];
         assert_eq!(value["min"], 130.0);
         assert_eq!(value["max"], 144.0);
@@ -280,7 +315,7 @@ mod tests {
         let mut f = filters();
         f.stats.extend([prop("ar", true, Some(1200.0)), prop("pdps", true, Some(250.5)), prop("es", false, Some(1.0))]);
 
-        let q = build(GameVersion::Poe1, &item(Rarity::Rare), &f);
+        let q = build(GameVersion::Poe1, &item(Rarity::Rare), &f, |_| vec![]);
         let groups = &q["query"]["filters"];
         assert_eq!(groups["armour_filters"]["filters"]["ar"]["min"], 1200.0);
         assert!(groups["armour_filters"]["filters"].get("es").is_none());
@@ -288,7 +323,7 @@ mod tests {
         // Propriedades não entram nos stats.
         assert_eq!(q["query"]["stats"][0]["filters"].as_array().unwrap().len(), 1);
 
-        let q = build(GameVersion::Poe2, &item(Rarity::Rare), &f);
+        let q = build(GameVersion::Poe2, &item(Rarity::Rare), &f, |_| vec![]);
         let eq = &q["query"]["filters"]["equipment_filters"]["filters"];
         assert_eq!(eq["ar"]["min"], 1200.0);
         assert_eq!(eq["pdps"]["min"], 250.5);
@@ -296,7 +331,7 @@ mod tests {
 
     #[test]
     fn magic_items_skip_type() {
-        let q = build(GameVersion::Poe1, &item(Rarity::Magic), &filters());
+        let q = build(GameVersion::Poe1, &item(Rarity::Magic), &filters(), |_| vec![]);
         assert!(q["query"].get("type").is_none());
     }
 }

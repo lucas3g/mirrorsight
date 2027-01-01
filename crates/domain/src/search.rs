@@ -55,6 +55,22 @@ impl SearchFilters {
             links_min: Some(item.max_links()).filter(|links| *links >= 5),
         }
     }
+
+    /// Atualiza os ids de filtros salvos (histórico) por uma versão que lia o mod com outro stat:
+    /// o mod continua no item, com o mesmo texto e tipo, e vale o id lido agora. Mods adicionados
+    /// à mão não têm par no item e ficam como estão.
+    #[must_use]
+    pub fn realigned_to(mut self, item: &Item) -> Self {
+        for filter in &mut self.stats {
+            if item.modifiers.iter().any(|m| m.trade_id == filter.trade_id) {
+                continue;
+            }
+            if let Some(m) = item.modifiers.iter().find(|m| m.kind == filter.kind && m.text == filter.text) {
+                filter.trade_id.clone_from(&m.trade_id);
+            }
+        }
+        self
+    }
 }
 
 fn stat_filter(modifier: &Modifier, enabled: bool, range: f64) -> StatFilter {
@@ -161,6 +177,25 @@ mod tests {
         assert_eq!(filters.stats[0].trade_id, "property.aps");
         assert_eq!(filters.stats[0].min, Some(1.3)); // 1.305 → 1.30
         assert_eq!(filters.stats.len(), 2);
+    }
+
+    #[test]
+    fn saved_filters_follow_the_id_the_item_has_now() {
+        let item = item_with(vec![modifier(ModifierKind::Explicit, 20.0), modifier(ModifierKind::Implicit, 5.0)]);
+        let mut saved = SearchFilters::defaults_for(&item, &Settings::default());
+        saved.stats[0].trade_id = "explicit.antigo".into();
+        saved.stats[0].min = Some(15.0);
+        let mut added = saved.stats[1].clone();
+        added.trade_id = "explicit.adicionado".into();
+        added.text = "+# to Strength".into();
+        saved.stats.push(added);
+
+        let stats = saved.realigned_to(&item).stats;
+        assert_eq!(stats[0].trade_id, "Explicit.stat");
+        // O mínimo que o usuário escolheu continua.
+        assert_eq!(stats[0].min, Some(15.0));
+        assert_eq!(stats[1].trade_id, "Implicit.stat");
+        assert_eq!(stats[2].trade_id, "explicit.adicionado");
     }
 
     #[test]

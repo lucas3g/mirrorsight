@@ -146,6 +146,12 @@ pub trait GameLogInterpreter: Send + Sync {
 /// Tradução do texto do clipboard em [`Item`]. Implementado pelo crate `parser`.
 pub trait ItemParser: Send + Sync {
     fn parse(&self, game: GameVersion, text: &str) -> Result<Item, ItemParseError>;
+
+    /// Ids da trade com o mesmo texto de `trade_id`, ele incluído. Pelo texto do item não dá para
+    /// saber qual deles é, então a busca precisa aceitar qualquer um. Vazio = o texto é só dele.
+    fn same_text_stats(&self, _game: GameVersion, _trade_id: &str) -> Vec<String> {
+        Vec::new()
+    }
 }
 
 #[derive(Debug, Error, Clone, PartialEq, Eq)]

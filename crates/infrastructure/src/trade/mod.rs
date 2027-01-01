@@ -5,6 +5,7 @@
 
 mod dto;
 pub mod query;
+mod structured;
 
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -91,7 +92,7 @@ impl PoeTradeApi {
 impl TradeApiPort for PoeTradeApi {
     async fn price_check(&self, league: &League, item: &Item, filters: &SearchFilters) -> PortResult<PriceCheckResult> {
         let game = league.game;
-        let body = query::build(game, item, filters);
+        let body = query::build(game, item, filters, |id| self.parser.same_text_stats(game, id));
         tracing::info!(query = %body, "busca enviada ao trade");
         let response = self
             .send(SEARCH, self.http.post(search_url(game, &league.id)).json(&body))
