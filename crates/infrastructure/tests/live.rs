@@ -122,6 +122,30 @@ async fn price_check_tricky_items() {
     assert!(failures.is_empty(), "{failures:#?}");
 }
 
+/// PoE2: bastão raro com attack speed. Com o stat global no lugar do local a busca volta vazia.
+#[tokio::test]
+#[ignore = "acessa a rede"]
+async fn price_check_poe2_quarterstaff() {
+    let text = "Item Class: Quarterstaves\nRarity: Rare\nBlight Bane\nStriking Quarterstaff\n--------\n\
+        Item Level: 79\n--------\n16% increased Melee Strike Range with this weapon (implicit)\n--------\n\
+        102% increased Elemental Damage with Attacks\n20% increased Attack Speed\n";
+    let parser: Arc<dyn ItemParser> = Arc::new(ClipboardItemParser::default());
+    let client = http::client();
+    let trade = Arc::new(PoeTradeApi::new(client.clone(), parser.clone()));
+    let league = trade.leagues(GameVersion::Poe2).await.expect("ligas").first().cloned().expect("liga");
+    let use_case = PriceCheckItem::new(
+        parser,
+        trade,
+        Arc::new(PoeNinjaIndex::new(client)),
+        Arc::new(mirrorsight_gamedata::EmbeddedKnowledge::poe1()),
+    );
+    let settings = Settings { game: GameVersion::Poe2, league, show_offline: true, mod_range_percent: 0, ..Settings::default() };
+    let out = use_case.execute(&settings, text, None).await.expect("price check");
+    let trade = out.trade.expect("resultado do trade");
+    println!("total={} listagens={} resumo={:?}", trade.total, trade.listings.len(), out.summary);
+    assert!(trade.total > 0 && !trade.listings.is_empty());
+}
+
 /// Busca + fetch de até `n` itens crus (JSON da trade API) para conferir o formato.
 async fn raw_items(client: &reqwest::Client, league: &str, query: serde_json::Value, n: usize) -> Vec<serde_json::Value> {
     let mut url = reqwest::Url::parse("https://www.pathofexile.com/api/trade/search").expect("url");

@@ -8,7 +8,8 @@
 //! 3. sem sinal (`+#`/`-#` → `#`), como o PoE2 escreve seus templates;
 //! 4. `reduced`→`increased` / `less`→`more` (valor negado).
 //!
-//! Cada uma também com o sufixo ` (Local)` — testado primeiro em armas/armaduras.
+//! Cada uma também com o sufixo ` (Local)` — testado primeiro quando o stat age no próprio
+//! item: ataque em armas, defesa em armaduras (ver [`LocalScope`]).
 
 use mirrorsight_domain::item::{Affix, ModOrigin, Modifier, ModifierKind, StatRoll};
 
@@ -18,12 +19,52 @@ use crate::mod_line::{strip_markers, tokenize};
 /// Maior número de linhas que um único stat ocupa no texto do item.
 const MAX_SPAN: usize = 3;
 
-/// Classes cujos mods de defesa/dano são "locais" (aplicam ao próprio item).
-const LOCAL_CLASS_HINTS: &[&str] = &[
-    "Sword", "Axe", "Mace", "Bow", "Claw", "Dagger", "Wand", "Staff", "Stave", "Sceptre",
-    "Crossbow", "Flail", "Spear", "Body Armour", "Helmet", "Glove", "Boot", "Shield",
-    "Buckler", "Focus", "Quiver",
+/// Trechos (minúsculos) das classes de arma. O jogo manda o plural: "Quarterstaves", "Warstaves".
+const WEAPON_CLASS_HINTS: &[&str] = &[
+    "sword", "axe", "mace", "bow", "claw", "dagger", "wand", "staff", "stave", "sceptre",
+    "flail", "spear", "talisman",
 ];
+
+/// Trechos (minúsculos) das classes com defesas próprias ("Foci" é o plural de Focus).
+const ARMOUR_CLASS_HINTS: &[&str] = &[
+    "body armour", "helmet", "glove", "boot", "shield", "buckler", "focus", "foci",
+];
+
+/// Palavras dos stats de defesa; os demais stats com variante local são de arma.
+const DEFENCE_WORDS: &[&str] = &["Armour", "Evasion", "Energy Shield", "Block"];
+
+/// Quais stats são "locais" (agem no próprio item) numa classe. Ataque só é local em armas
+/// (attack speed de luva ou aljava é global) e defesa só em armaduras: com o id errado a trade
+/// não devolve nenhum anúncio.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum LocalScope {
+    Attack,
+    Defence,
+    None,
+}
+
+impl LocalScope {
+    fn of(item_class: &str) -> Self {
+        let class = item_class.to_lowercase();
+        let has = |hints: &[&str]| hints.iter().any(|h| class.contains(h));
+        if has(WEAPON_CLASS_HINTS) {
+            Self::Attack
+        } else if has(ARMOUR_CLASS_HINTS) {
+            Self::Defence
+        } else {
+            Self::None
+        }
+    }
+
+    fn covers(self, template: &str) -> bool {
+        let defence = DEFENCE_WORDS.iter().any(|w| template.contains(w));
+        match self {
+            Self::Attack => !defence,
+            Self::Defence => defence,
+            Self::None => false,
+        }
+    }
+}
 
 const NEGATING_SWAPS: &[(&str, &str)] = &[("reduced", "increased"), ("less", "more")];
 
@@ -62,12 +103,12 @@ impl<'a> StatMatcher<'a> {
 
     /// Tenta casar `lines[0..]` (1 até MAX_SPAN linhas). `item_class` decide a preferência por stats locais.
     pub fn match_at(&self, lines: &[&str], ctx: &ModContext, item_class: &str) -> Option<Matched> {
-        let prefer_local = LOCAL_CLASS_HINTS.iter().any(|h| item_class.contains(h));
+        let scope = LocalScope::of(item_class);
         (1..=MAX_SPAN.min(lines.len()))
-            .find_map(|span| self.match_span(&lines[..span], ctx, prefer_local, item_class))
+            .find_map(|span| self.match_span(&lines[..span], ctx, scope, item_class))
     }
 
-    fn match_span(&self, lines: &[&str], ctx: &ModContext, prefer_local: bool, item_class: &str) -> Option<Matched> {
+    fn match_span(&self, lines: &[&str], ctx: &ModContext, scope: LocalScope, item_class: &str) -> Option<Matched> {
         let mut marker_kind = None;
         let texts: Vec<&str> = lines
             .iter()
@@ -80,7 +121,7 @@ impl<'a> StatMatcher<'a> {
         let kind = marker_kind.or(ctx.kind).unwrap_or(ModifierKind::Explicit);
         let tokens = tokenize(&texts.join("\n"));
 
-        for candidate in candidates(&tokens.template, prefer_local, item_class) {
+        for candidate in candidates(&tokens.template, scope, item_class) {
             let Some(id) = self.lookup(kind, &candidate.template) else { continue };
             let roll = tokens.roll().map(|r| if candidate.negate { negate(r) } else { r });
             return Some(Matched {
@@ -113,7 +154,7 @@ impl<'a> StatMatcher<'a> {
     }
 }
 
-fn candidates(template: &str, prefer_local: bool, item_class: &str) -> Vec<Candidate> {
+fn candidates(template: &str, scope: LocalScope, item_class: &str) -> Vec<Candidate> {
     let mut base = vec![Candidate { template: template.to_owned(), negate: false }];
     if template.contains("-#") {
         base.push(Candidate { template: template.replace("-#", "+#"), negate: false });
@@ -133,7 +174,7 @@ fn candidates(template: &str, prefer_local: bool, item_class: &str) -> Vec<Candi
         .iter()
         .map(|c| Candidate { template: format!("{} ({item_class})", c.template), negate: c.negate })
         .collect();
-    let (first, second): (Vec<Candidate>, Vec<Candidate>) = if prefer_local {
+    let (first, second): (Vec<Candidate>, Vec<Candidate>) = if scope.covers(template) {
         (base.iter().map(local).collect(), base)
     } else {
         let locals = base.iter().map(local).collect();
@@ -193,6 +234,52 @@ mod tests {
     fn prefers_local_on_armour_and_global_elsewhere() {
         assert_eq!(one("+45 to maximum Energy Shield", "Gloves").trade_id, "explicit.stat_4052037485");
         assert_eq!(one("+45 to maximum Energy Shield", "Amulets").trade_id, "explicit.stat_3489782002");
+    }
+
+    fn poe2(line: &str, class: &str) -> String {
+        StatMatcher::new(StatCatalog::embedded(GameVersion::Poe2))
+            .match_at(&[line], &ModContext::default(), class)
+            .unwrap_or_else(|| panic!("não casou: {line}"))
+            .modifier
+            .trade_id
+    }
+
+    #[test]
+    fn attack_speed_is_local_on_every_weapon_class() {
+        const LOCAL: &str = "explicit.stat_210067635";
+        for class in ["Quarterstaves", "Staves", "Bows", "Crossbows", "One Hand Maces", "Spears", "Flails", "Talismans"] {
+            assert_eq!(poe2("20% increased Attack Speed", class), LOCAL, "{class}");
+        }
+        for class in ["Warstaves", "Staves", "Rune Daggers", "Thrusting One Hand Swords", "Wands"] {
+            assert_eq!(one("20% increased Attack Speed", class).trade_id, LOCAL, "{class}");
+        }
+    }
+
+    #[test]
+    fn attack_stats_are_global_outside_weapons() {
+        const GLOBAL: &str = "explicit.stat_681332047";
+        for class in ["Gloves", "Quivers", "Rings", "Jewels"] {
+            assert_eq!(poe2("10% increased Attack Speed", class), GLOBAL, "{class}");
+            assert_eq!(one("10% increased Attack Speed", class).trade_id, GLOBAL, "{class}");
+        }
+        assert_eq!(poe2("+120 to Accuracy Rating", "Helmets"), "explicit.stat_803737631");
+    }
+
+    #[test]
+    fn defences_are_local_on_every_armour_class() {
+        for class in ["Foci", "Body Armours", "Helmets", "Shields"] {
+            assert_eq!(poe2("+45 to maximum Energy Shield", class), "explicit.stat_4052037485", "{class}");
+        }
+        assert_eq!(poe2("+45 to Evasion Rating", "Bucklers"), "explicit.stat_53045048");
+        assert_eq!(poe2("+45 to maximum Energy Shield", "Rings"), "explicit.stat_3489782002");
+    }
+
+    #[test]
+    fn defences_are_global_on_weapons() {
+        // Conferido na trade: armas com o id local de defesa não têm nenhum anúncio.
+        assert_eq!(one("+45 to maximum Energy Shield", "Wands").trade_id, "explicit.stat_3489782002");
+        assert_eq!(one("+45 to Armour", "One Hand Swords").trade_id, "explicit.stat_809229260");
+        assert_eq!(one("+45 to Evasion Rating", "Bows").trade_id, "explicit.stat_2144192055");
     }
 
     #[test]
