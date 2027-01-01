@@ -8,6 +8,7 @@ use serde::Deserialize;
 use serde_json::{Map, Value};
 
 use mirrorsight_domain::item::{Item, Modifier, ModifierKind};
+use mirrorsight_domain::item_class::canonical;
 
 const SEPARATOR: &str = "--------";
 
@@ -112,7 +113,8 @@ pub fn clipboard_text(raw: &Map<String, Value>) -> Option<String> {
     Some(sections.join(&format!("\n{SEPARATOR}\n")))
 }
 
-/// Classe do item: equipamentos trazem como primeira propriedade, sem valor ("[Quarterstaff]").
+/// Classe do item: equipamentos trazem como primeira propriedade, sem valor ("[Quarterstaff]"),
+/// que vira o nome que o texto do jogo usa ("Quarterstaves").
 /// Nas gemas essa linha são as tags, e waystones/currency não a têm.
 fn item_class(item: &StructuredItem, rarity: &str) -> String {
     match rarity {
@@ -121,7 +123,7 @@ fn item_class(item: &StructuredItem, rarity: &str) -> String {
         _ => {}
     }
     match item.properties.first() {
-        Some(p) if p.values.is_empty() => strip_markup(&p.name),
+        Some(p) if p.values.is_empty() => canonical(&strip_markup(&p.name)).to_owned(),
         _ if item.type_line.contains("Waystone") => "Waystones".to_owned(),
         _ => "Item".to_owned(),
     }
@@ -217,7 +219,7 @@ mod tests {
         });
         assert_eq!(
             text(&bow).unwrap(),
-            "Item Class: Bow\nRarity: Rare\nStorm Reach\nTribal Bow\n--------\nElemental Damage: 4-10, 17-31\n--------\n\
+            "Item Class: Bows\nRarity: Rare\nStorm Reach\nTribal Bow\n--------\nElemental Damage: 4-10, 17-31\n--------\n\
              Sockets: S S\n--------\nItem Level: 58\n--------\n18% increased Physical Damage (rune)\n--------\n\
              Inflict Exposure\nfor 4 seconds\n+5 to Strength (desecrated)\n--------\nCorrupted"
         );

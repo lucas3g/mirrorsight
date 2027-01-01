@@ -189,7 +189,7 @@ export interface PriceCheckOutput {
   trade_error: AppError | null;
   /** Corrompidos/espelhados tirados da lista por ficarem abaixo do mínimo de um filtro de propriedade. */
   hidden_below_min?: number;
-  /** Listagens agrupadas por status comparado ao seu item (PoE1), ou o motivo da lista única. */
+  /** Listagens agrupadas por status comparado ao seu item, ou o motivo da lista única. */
   comparison?: ListingComparison | null;
 }
 
@@ -388,7 +388,6 @@ export interface ItemStatus {
 }
 
 export type SingleReason =
-  | { kind: 'poe2' }
   | { kind: 'rarity' }
   | { kind: 'class'; class: string }
   | { kind: 'no_status' };
@@ -407,6 +406,15 @@ export interface HotkeyBinding {
 
 export type DisplayCurrency = 'chaos' | 'divine';
 export type Density = 'compact' | 'normal';
+
+/** O que se escolhe por jogo e não vale no outro: a liga e o build. */
+export interface GameChoices {
+  /** `null` = o jogo ainda não foi usado. */
+  league: string | null;
+  build_path: string | null;
+  build_item_set: string | null;
+  build_skill_set: string | null;
+}
 
 export interface Settings {
   schema_version: number;
@@ -438,6 +446,8 @@ export interface Settings {
   /** Item set e skill set do build (ids do PoB); `null` = o ativo no PoB. */
   build_item_set: string | null;
   build_skill_set: string | null;
+  /** Liga e build do jogo que não está em uso (schema v4): trocar de jogo troca com os campos acima. */
+  other_game: GameChoices;
 }
 
 /** Stat do catálogo da trade API (busca "Adicionar mod"). */

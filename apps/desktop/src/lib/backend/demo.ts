@@ -35,7 +35,7 @@ const HISTORY_LIMIT = 50;
 const PRESET_NAME_MAX = 40;
 
 const DEFAULT_SETTINGS: Settings = {
-  schema_version: 3,
+  schema_version: 4,
   game: 'poe1',
   league: 'Standard',
   language: 'en',
@@ -62,6 +62,7 @@ const DEFAULT_SETTINGS: Settings = {
   build_path: null,
   build_item_set: null,
   build_skill_set: null,
+  other_game: { league: null, build_path: null, build_item_set: null, build_skill_set: null },
 };
 
 /** Espelho simplificado de `RESERVED` em `crates/domain/src/hotkey.rs` (só para o modo demo). */
@@ -100,7 +101,7 @@ export class DemoBackend implements Backend {
     if (!raw) return structuredClone(DEFAULT_SETTINGS);
     try {
       // Arquivos v1 não têm `suggested_level`: o padrão cobre a migração.
-      return { ...DEFAULT_SETTINGS, ...(JSON.parse(raw) as Partial<Settings>), schema_version: 2 };
+      return { ...DEFAULT_SETTINGS, ...(JSON.parse(raw) as Partial<Settings>), schema_version: DEFAULT_SETTINGS.schema_version };
     } catch {
       return structuredClone(DEFAULT_SETTINGS);
     }
@@ -216,11 +217,11 @@ export class DemoBackend implements Backend {
     return list;
   }
 
-  async listPobBuilds(): Promise<BuildFile[]> {
+  async listPobBuilds(_game: GameVersion): Promise<BuildFile[]> {
     return DEMO_BUILDS.map((b) => b.file);
   }
 
-  async pobBuildDetails(path: string, itemSet: string | null, skillSet: string | null): Promise<BuildDetails> {
+  async pobBuildDetails(_game: GameVersion, path: string, itemSet: string | null, skillSet: string | null): Promise<BuildDetails> {
     const found = DEMO_BUILDS.find((b) => b.file.path === path);
     if (!found) return fail({ code: 'internal', data: { message: `build não encontrado: ${path}` } });
     return demoBuildDetails(found, itemSet, skillSet);

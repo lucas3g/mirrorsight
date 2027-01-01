@@ -5,7 +5,7 @@ use crate::item::ModifierKind;
 use crate::GameVersion;
 
 /// Versão atual do schema de configuração; incrementar a cada mudança incompatível e migrar.
-pub const SETTINGS_SCHEMA_VERSION: u32 = 3;
+pub const SETTINGS_SCHEMA_VERSION: u32 = 4;
 
 /// Idiomas da interface (os mesmos dos READMEs). `None` em `ui_language` = idioma do sistema.
 pub const UI_LANGUAGES: [&str; 7] = ["en", "pt-BR", "es", "de", "zh-CN", "ja", "ko"];
@@ -37,6 +37,17 @@ pub enum Density {
     Compact,
     #[default]
     Normal,
+}
+
+/// O que se escolhe por jogo e não vale no outro: a liga e o build.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct GameChoices {
+    /// `None` = o jogo ainda não foi usado (a UI escolhe a liga atual).
+    pub league: Option<String>,
+    pub build_path: Option<String>,
+    pub build_item_set: Option<String>,
+    pub build_skill_set: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -76,6 +87,8 @@ pub struct Settings {
     /// Item set e skill set do build (ids do PoB); `None` = o ativo quando o build foi salvo.
     pub build_item_set: Option<String>,
     pub build_skill_set: Option<String>,
+    /// v4: liga e build do jogo que não está em uso; trocar de jogo troca com os campos acima.
+    pub other_game: GameChoices,
 }
 
 impl Settings {
@@ -90,6 +103,16 @@ impl Settings {
         if self.schema_version < 3 {
             // v2 → v3: `ui_language` entrou (padrão `None` = automático).
             self.schema_version = 3;
+        }
+        if self.schema_version < 4 {
+            // v3 → v4: liga e build passaram a ser de cada jogo. Até aqui só havia builds do PoE1:
+            // com o PoE2 em uso, o build salvo vai para o lado do PoE1.
+            if self.game == GameVersion::Poe2 {
+                self.other_game.build_path = self.build_path.take();
+                self.other_game.build_item_set = self.build_item_set.take();
+                self.other_game.build_skill_set = self.build_skill_set.take();
+            }
+            self.schema_version = 4;
         }
         self
     }
@@ -129,6 +152,7 @@ impl Default for Settings {
             build_path: None,
             build_item_set: None,
             build_skill_set: None,
+            other_game: GameChoices::default(),
         }
     }
 }
@@ -151,9 +175,24 @@ mod tests {
     fn v2_file_migrates_to_v3_with_automatic_ui_language() {
         let raw = r#"{ "schema_version": 2, "language": "pt" }"#;
         let settings = serde_json::from_str::<Settings>(raw).unwrap().migrate();
-        assert_eq!(settings.schema_version, 3);
+        assert_eq!(settings.schema_version, SETTINGS_SCHEMA_VERSION);
         assert_eq!(settings.ui_language, None);
         assert_eq!(settings.language, "pt");
+    }
+
+    #[test]
+    fn v3_build_stays_with_poe1() {
+        let load = |game: &str| {
+            let raw = format!(r#"{{ "schema_version": 3, "game": "{game}", "build_path": "a.xml", "build_item_set": "2" }}"#);
+            serde_json::from_str::<Settings>(&raw).unwrap().migrate()
+        };
+        let poe2 = load("poe2");
+        assert_eq!((poe2.build_path, poe2.build_item_set), (None, None));
+        assert_eq!(poe2.other_game.build_path.as_deref(), Some("a.xml"));
+        assert_eq!(poe2.other_game.build_item_set.as_deref(), Some("2"));
+        let poe1 = load("poe1");
+        assert_eq!(poe1.build_path.as_deref(), Some("a.xml"));
+        assert_eq!(poe1.other_game, GameChoices::default());
     }
 
     #[test]

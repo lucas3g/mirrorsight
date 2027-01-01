@@ -13,6 +13,7 @@ use serde::{Deserialize, Serialize};
 
 use super::knowledge::{GameKnowledge, Rules};
 use super::stat::template_key;
+use crate::item_class::canonical;
 
 /// Um build salvo do Path of Building.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -52,18 +53,19 @@ pub struct EquippedItem {
 
 /// Slots do PoB que um item dessa classe ocupa.
 pub fn slots_for_class(item_class: &str) -> &'static [&'static str] {
-    match item_class {
+    match canonical(item_class) {
         "Helmets" => &["Helmet"],
         "Body Armours" => &["Body Armour"],
         "Gloves" => &["Gloves"],
         "Boots" => &["Boots"],
         "Belts" => &["Belt"],
         "Amulets" => &["Amulet"],
-        "Rings" => &["Ring 1", "Ring 2"],
+        "Rings" => &["Ring 1", "Ring 2", "Ring 3"],
         "Shields" | "Quivers" | "Foci" | "Bucklers" => &["Weapon 2"],
         "Claws" | "Daggers" | "Rune Daggers" | "Wands" | "One Hand Swords" | "Thrusting One Hand Swords"
-        | "One Hand Axes" | "One Hand Maces" | "Sceptres" => &["Weapon 1", "Weapon 2"],
-        "Bows" | "Staves" | "Warstaves" | "Two Hand Swords" | "Two Hand Axes" | "Two Hand Maces" | "Fishing Rods" => {
+        | "One Hand Axes" | "One Hand Maces" | "Sceptres" | "Spears" | "Flails" | "Traps" => &["Weapon 1", "Weapon 2"],
+        "Bows" | "Crossbows" | "Staves" | "Warstaves" | "Quarterstaves" | "Talismans" | "Two Hand Swords" | "Two Hand Axes"
+        | "Two Hand Maces" | "Fishing Rods" => {
             &["Weapon 1"]
         }
         _ => &[],

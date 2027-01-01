@@ -41,7 +41,7 @@ Está escrito en **Rust** (rápido, poca memoria, sin Electron) con una interfaz
 | 🧮 **Estimación inteligente** | Mínimo, mediana y máximo, más un indicador de confianza según la cantidad de anuncios. |
 | 💡 **Precio sugerido** | Percentiles *Compra* (p25), *Justo* (p50) y *Venta* (p75), con la nota `~b/o` lista para copiar. |
 | 🎛️ **Filtros de mods editables** | Activa/desactiva mods, ve su tier (T1…T*n*) y rango, ajusta mín/máx, usa el control de margen y añade mods por búsqueda de texto (pseudo incluidos). |
-| 🧠 **Evaluación de objetos (PoE 1)** | Cada anuncio recibe dos lecturas independientes: **mejora** para tu build (Mejor / Peor / Equivalente, comparando el conjunto de stats, el tope de resistencias y los requisitos de atributos de tu build de Path of Building) y **calidad del objeto** (0–100 según tiers, rolls y potencial de crafteo; los únicos según sus rangos reales de roll). Los mods sin datos suficientes se marcan como *no concluyentes*, nunca como roll perfecto. Los anuncios se agrupan en Mejor / Equivalente / Peor y el icono del ojo muestra exactamente qué stats cambian. |
+| 🧠 **Evaluación de objetos** | Cada anuncio recibe dos lecturas independientes: **mejora** para tu build (Mejor / Peor / Equivalente, comparando el conjunto de stats, el tope de resistencias y los requisitos de atributos de tu build de Path of Building) y **calidad del objeto** (0–100 según tiers, rolls y potencial de crafteo; los únicos según sus rangos reales de roll). Los mods sin datos suficientes se marcan como *no concluyentes*, nunca como roll perfecto. Los anuncios se agrupan en Mejor / Equivalente / Peor y el icono del ojo muestra exactamente qué stats cambian. |
 | 💾 **Presets** | Guarda tus combinaciones de filtros favoritas por juego y reutilízalas. |
 | 📊 **Gráfico de distribución** | Histograma de precios con marcadores p25 / p50 / p75. |
 | 💰 **Currency al por mayor** | La currency y los objetos apilables se valoran mediante el intercambio masivo (precio por unidad, stock, vendedor). |
@@ -175,7 +175,7 @@ crates/domain          entidades, reglas puras y ports (traits). Sin I/O.
 crates/parser          texto de Ctrl+C / Ctrl+Alt+C → Item (mods emparejados con los stats de la API)
 crates/application     casos de uso (consulta de precio, copiar objeto, ajustes, ligas)
 crates/infrastructure  adaptadores: API de comercio + rate limiter, poe.ninja, Win32, portapapeles, ajustes, builds de PoB
-crates/gamedata        base de conocimiento de PoE 1 integrada (únicos, tiers, bases, gemas) + reglas de evaluación
+crates/gamedata        base de conocimiento integrada de cada juego (únicos, tiers, bases, gemas) + reglas de evaluación
 apps/desktop/src-tauri composition root, comandos, teclas rápidas, overlay, bandeja
 apps/desktop/src       UI en Svelte 5; habla con el backend solo a través del port `Backend`
                        (adaptadores: Tauri real y demo para el navegador)
@@ -187,8 +187,8 @@ apps/desktop/src       UI en Svelte 5; habla con el backend solo a través del p
   `node tools/stats/update-stats.mjs` → actualiza `crates/parser/data/stats-*.tsv`.
 - **Base de conocimiento de objetos** (rangos de roll de únicos, variantes, tiers de mods, bases, tags de gemas) desde la última
   versión de Path of Building: `node tools/gamedata/update-gamedata.mjs` → actualiza `crates/gamedata/data/*.json`
-  (`--local "<carpeta de PoB>"` lee una instalación local). Los pesos, sinergias y umbrales están en
-  `crates/gamedata/data/rules-poe1.json` y se editan a mano. Después ejecuta `cargo test`.
+  (`--game poe1 --local "<carpeta de PoB>"` lee una instalación local). Los pesos, sinergias y umbrales están en
+  `crates/gamedata/data/rules-<poe1|poe2>.json` y se editan a mano. Después ejecuta `cargo test`.
 - **Iconos de currency**: extraídos de la instalación local del juego a
   `apps/desktop/public/assets/currency/` (PNG + `manifest.json`).
 

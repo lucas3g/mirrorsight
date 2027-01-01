@@ -166,13 +166,14 @@ pub fn delete_preset(state: State<'_, AppState>, id: String) -> Result<(), AppEr
     state.presets.delete(&id)
 }
 
-/// Builds salvos do Path of Building (pasta padrão em Documentos).
+/// Builds salvos do Path of Building do jogo (pasta padrão em Documentos).
 /// `async`: varre o disco (Documentos pode estar no OneDrive) fora da thread principal.
 #[tauri::command(async)]
 pub fn list_pob_builds(
     state: State<'_, AppState>,
+    game: GameVersion,
 ) -> Result<Vec<mirrorsight_domain::evaluation::profile::BuildFile>, AppError> {
-    state.builds.list()
+    state.builds.list(game)
 }
 
 /// O que a avaliação entende do build com os sets escolhidos, e os item/skill sets disponíveis.
@@ -180,9 +181,10 @@ pub fn list_pob_builds(
 #[tauri::command(async)]
 pub fn pob_build_details(
     state: State<'_, AppState>,
+    game: GameVersion,
     path: String,
     item_set: Option<String>,
     skill_set: Option<String>,
 ) -> Result<mirrorsight_domain::evaluation::BuildDetails, AppError> {
-    state.builds.details(&path, &mirrorsight_domain::evaluation::BuildChoice { item_set, skill_set })
+    state.builds.details(game, &path, &mirrorsight_domain::evaluation::BuildChoice { item_set, skill_set })
 }

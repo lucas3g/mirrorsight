@@ -53,7 +53,8 @@ interface SettingsMessages {
     buildSection: string;
     build: Row;
     buildNone: string;
-    buildEmpty: string;
+    /** `program`: pasta do Path of Building do jogo em uso. */
+    buildEmpty: (program: string) => string;
     buildLoadError: string;
     /** Resumo do build escolhido: classe/ascendência e skill principal. */
     buildSummary: (cls: string | null, skill: string | null) => string;
@@ -171,7 +172,7 @@ export const settingsMsgs = defineMessages<SettingsMessages>({
         description: 'Define quanto cada mod vale para o seu personagem no veredito de upgrade (Melhor / Pior / Equivalente). A qualidade do item não muda.',
       },
       buildNone: 'Nenhum (pesos genéricos)',
-      buildEmpty: 'Nenhum build encontrado em Documentos\\Path of Building\\Builds',
+      buildEmpty: (program) => `Nenhum build encontrado em Documentos\\${program}\\Builds`,
       buildLoadError: 'Não foi possível listar os builds do Path of Building',
       buildSummary: (cls, skill) => [cls, skill ? `skill principal ${skill}` : null].filter(Boolean).join(' · ') || 'Build sem skill principal reconhecida',
       buildGeneric: 'Pesos genéricos: vida, resistências e dano valem o padrão das regras, sem checagem de cap de resistência.',
@@ -283,7 +284,7 @@ export const settingsMsgs = defineMessages<SettingsMessages>({
         description: 'Sets how much each mod is worth to your character in the upgrade verdict (Better / Worse / Equivalent). Item quality is not affected.',
       },
       buildNone: 'None (generic weights)',
-      buildEmpty: 'No builds found in Documents\\Path of Building\\Builds',
+      buildEmpty: (program) => `No builds found in Documents\\${program}\\Builds`,
       buildLoadError: "Couldn't list the Path of Building builds",
       buildSummary: (cls, skill) => [cls, skill ? `main skill ${skill}` : null].filter(Boolean).join(' · ') || 'Build without a recognized main skill',
       buildGeneric: 'Generic weights: life, resistances and damage use the default rules, with no resistance cap check.',
@@ -395,7 +396,7 @@ export const settingsMsgs = defineMessages<SettingsMessages>({
         description: 'Define cuánto vale cada mod para tu personaje en el veredicto de mejora (Mejor / Peor / Equivalente). La calidad del ítem no cambia.',
       },
       buildNone: 'Ninguna (pesos genéricos)',
-      buildEmpty: 'No se encontraron builds en Documentos\\Path of Building\\Builds',
+      buildEmpty: (program) => `No se encontraron builds en Documentos\\${program}\\Builds`,
       buildLoadError: 'No se pudieron listar las builds de Path of Building',
       buildSummary: (cls, skill) => [cls, skill ? `habilidad principal ${skill}` : null].filter(Boolean).join(' · ') || 'Build sin habilidad principal reconocida',
       buildGeneric: 'Pesos genéricos: vida, resistencias y daño usan las reglas por defecto, sin comprobar el tope de resistencias.',
@@ -507,7 +508,7 @@ export const settingsMsgs = defineMessages<SettingsMessages>({
         description: 'Legt fest, wie viel jeder Mod deinem Charakter im Upgrade-Urteil (Besser / Schlechter / Gleichwertig) bringt. Die Item-Güte ändert sich nicht.',
       },
       buildNone: 'Keiner (allgemeine Gewichtung)',
-      buildEmpty: 'Keine Builds in Dokumente\\Path of Building\\Builds gefunden',
+      buildEmpty: (program) => `Keine Builds in Dokumente\\${program}\\Builds gefunden`,
       buildLoadError: 'Die Path-of-Building-Builds konnten nicht aufgelistet werden',
       buildSummary: (cls, skill) => [cls, skill ? `Hauptskill ${skill}` : null].filter(Boolean).join(' · ') || 'Build ohne erkannten Hauptskill',
       buildGeneric: 'Allgemeine Gewichtung: Leben, Widerstände und Schaden nach den Standardregeln, ohne Prüfung des Widerstandsmaximums.',
@@ -619,7 +620,7 @@ export const settingsMsgs = defineMessages<SettingsMessages>({
         description: '决定每条词缀在提升判断（更好 / 更差 / 相当）中对你的角色的价值。物品评分不受影响。',
       },
       buildNone: '无（通用权重）',
-      buildEmpty: '在 文档\\Path of Building\\Builds 中没有找到构筑',
+      buildEmpty: (program) => `在 文档\\${program}\\Builds 中没有找到构筑`,
       buildLoadError: '无法列出 Path of Building 构筑',
       buildSummary: (cls, skill) => [cls, skill ? `主技能 ${skill}` : null].filter(Boolean).join(' · ') || '未识别到主技能的构筑',
       buildGeneric: '通用权重：生命、抗性和伤害使用默认规则，不检查抗性上限。',
@@ -730,7 +731,7 @@ export const settingsMsgs = defineMessages<SettingsMessages>({
         description: 'アップグレード判定（上 / 下 / 同等）で各 MOD があなたのキャラクターにとってどれだけ価値があるかを決めます。アイテムの品質スコアは変わりません。',
       },
       buildNone: 'なし（汎用の重み）',
-      buildEmpty: 'ドキュメント\\Path of Building\\Builds にビルドが見つかりません',
+      buildEmpty: (program) => `ドキュメント\\${program}\\Builds にビルドが見つかりません`,
       buildLoadError: 'Path of Building のビルドを一覧できませんでした',
       buildSummary: (cls, skill) => [cls, skill ? `メインスキル ${skill}` : null].filter(Boolean).join(' · ') || 'メインスキルを認識できないビルド',
       buildGeneric: '汎用の重み：ライフ・耐性・ダメージは既定のルールで評価し、耐性上限はチェックしません。',
@@ -842,7 +843,7 @@ export const settingsMsgs = defineMessages<SettingsMessages>({
         description: '업그레이드 판정(좋음 / 나쁨 / 동등)에서 각 옵션이 내 캐릭터에게 얼마나 가치 있는지 정합니다. 아이템 품질 점수는 바뀌지 않습니다.',
       },
       buildNone: '없음 (일반 가중치)',
-      buildEmpty: '문서\\Path of Building\\Builds에서 빌드를 찾지 못했습니다',
+      buildEmpty: (program) => `문서\\${program}\\Builds에서 빌드를 찾지 못했습니다`,
       buildLoadError: 'Path of Building 빌드 목록을 불러오지 못했습니다',
       buildSummary: (cls, skill) => [cls, skill ? `주 스킬 ${skill}` : null].filter(Boolean).join(' · ') || '주 스킬을 인식하지 못한 빌드',
       buildGeneric: '일반 가중치: 생명력, 저항, 피해는 기본 규칙으로 평가하며 저항 상한은 확인하지 않습니다.',

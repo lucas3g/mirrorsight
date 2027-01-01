@@ -1,4 +1,5 @@
-//! Builds do Path of Building (`Documents\Path of Building\Builds\*.xml`).
+//! Builds do Path of Building, um programa por jogo: `Documents\Path of Building\Builds\*.xml`
+//! (PoE1) e `Documents\Path of Building (PoE2)\Builds\*.xml`.
 //!
 //! Lê só o que a avaliação usa: classe, gemas do grupo principal e os `PlayerStat` que o PoB
 //! grava no arquivo (vida, ES, resistências, atributos e requisitos).
@@ -8,32 +9,42 @@ use std::path::{Path, PathBuf};
 use mirrorsight_domain::evaluation::profile::{BuildFile, BuildItem, BuildItemSet, BuildSkillSet};
 use mirrorsight_domain::evaluation::BuildInput;
 use mirrorsight_domain::ports::{BuildRepository, PortError, PortResult};
+use mirrorsight_domain::GameVersion;
 
-/// Lê os builds salvos pelo PoB numa pasta (padrão: `Documentos\Path of Building\Builds`).
+/// Lê os builds salvos pelo PoB de cada jogo.
 pub struct PobBuildRepository {
-    dir: Option<PathBuf>,
+    poe1: Option<PathBuf>,
+    poe2: Option<PathBuf>,
 }
 
 impl PobBuildRepository {
-    pub fn new(dir: Option<PathBuf>) -> Self {
-        Self { dir }
+    pub fn new(poe1: Option<PathBuf>, poe2: Option<PathBuf>) -> Self {
+        Self { poe1, poe2 }
     }
 
-    /// Pasta padrão do PoB (respeita a pasta Documentos redirecionada, ex.: OneDrive).
-    pub fn default_dir() -> Option<PathBuf> {
-        dirs::document_dir().map(|d| d.join("Path of Building").join("Builds"))
+    /// Pasta padrão do PoB do jogo (respeita a pasta Documentos redirecionada, ex.: OneDrive).
+    pub fn default_dir(game: GameVersion) -> Option<PathBuf> {
+        let program = match game {
+            GameVersion::Poe1 => "Path of Building",
+            GameVersion::Poe2 => "Path of Building (PoE2)",
+        };
+        dirs::document_dir().map(|d| d.join(program).join("Builds"))
     }
 }
 
 impl Default for PobBuildRepository {
     fn default() -> Self {
-        Self::new(Self::default_dir())
+        Self::new(Self::default_dir(GameVersion::Poe1), Self::default_dir(GameVersion::Poe2))
     }
 }
 
 impl BuildRepository for PobBuildRepository {
-    fn list(&self) -> PortResult<Vec<BuildFile>> {
-        let Some(dir) = &self.dir else { return Ok(Vec::new()) };
+    fn list(&self, game: GameVersion) -> PortResult<Vec<BuildFile>> {
+        let dir = match game {
+            GameVersion::Poe1 => &self.poe1,
+            GameVersion::Poe2 => &self.poe2,
+        };
+        let Some(dir) = dir else { return Ok(Vec::new()) };
         if !dir.is_dir() {
             return Ok(Vec::new());
         }
@@ -90,7 +101,8 @@ fn child<'a, 'input>(node: roxmltree::Node<'a, 'input>, tag: &str) -> Option<rox
 pub fn parse_build(xml: &str, name: &str) -> Result<BuildInput, String> {
     let doc = roxmltree::Document::parse(xml).map_err(|e| format!("XML do PoB inválido: {e}"))?;
     let root = doc.root_element();
-    if !root.has_tag_name("PathOfBuilding") {
+    // "PathOfBuilding2" é o arquivo do PoE2, com a mesma estrutura.
+    if !root.has_tag_name("PathOfBuilding") && !root.has_tag_name("PathOfBuilding2") {
         return Err("o arquivo não é um build do Path of Building".into());
     }
     let build = child(root, "Build").ok_or("build sem <Build>")?;
@@ -199,7 +211,7 @@ fn main_group(container: roxmltree::Node<'_, '_>, main_index: Option<usize>) -> 
     (gems, active)
 }
 
-/// Item sets: título e o texto de cada item equipado (sem a arma reserva nem frascos).
+/// Item sets: título e o texto de cada item equipado (sem armas reservas, frascos nem charms).
 fn item_sets(root: roxmltree::Node<'_, '_>) -> (Vec<BuildItemSet>, Option<String>) {
     let Some(items) = child(root, "Items") else { return (Vec::new(), None) };
     let texts: std::collections::HashMap<&str, String> = items
@@ -223,7 +235,7 @@ fn item_sets(root: roxmltree::Node<'_, '_>) -> (Vec<BuildItemSet>, Option<String
                 .filter(|n| n.has_tag_name("Slot"))
                 .filter(|slot| {
                     let name = slot.attribute("name").unwrap_or_default();
-                    !name.contains("Swap") && !name.starts_with("Flask")
+                    !name.contains("Swap") && !name.contains(" Set ") && !name.starts_with("Flask") && !name.starts_with("Charm")
                 })
                 .filter_map(|slot| {
                     let id = slot.attribute("itemId").filter(|id| *id != "0")?;
@@ -351,6 +363,33 @@ Divine Life Flask
     }
 
     #[test]
+    fn reads_poe2_build() {
+        let xml = r#"<PathOfBuilding2>
+  <Build level="90" className="Monk" ascendClassName="Invoker" mainSocketGroup="1"><PlayerStat stat="ColdResist" value="75"/></Build>
+  <Skills activeSkillSet="1"><SkillSet id="1"><Skill enabled="true" mainActiveSkill="1"><Gem nameSpec="Ice Strike" enabled="true"/></Skill></SkillSet></Skills>
+  <Items activeItemSet="1">
+    <Item id="1">
+Rarity: RARE
+Blight Bane
+Striking Quarterstaff
+    </Item>
+    <ItemSet id="1">
+      <Slot name="Weapon 1" itemId="1"/><Slot name="Weapon 1 Swap" itemId="1"/><Slot name="Weapon 1 Set 3" itemId="1"/>
+      <Slot name="Charm 1" itemId="1"/>
+    </ItemSet>
+  </Items>
+</PathOfBuilding2>"#;
+        let b = parse_build(xml, "x").unwrap();
+        assert_eq!((b.ascendancy.as_deref(), b.stats["ColdResist"]), (Some("Invoker"), 75.0));
+        let slots: Vec<&str> = b.item_sets[0].items.iter().map(|i| i.slot.as_str()).collect();
+        assert_eq!(slots, ["Weapon 1"]);
+        let p = mirrorsight_domain::evaluation::BuildProfile::from_input(&b, mirrorsight_gamedata::EmbeddedKnowledge::poe2());
+        assert_eq!(p.main_skill.as_deref(), Some("Ice Strike"));
+        assert!(p.skill_tags.iter().any(|t| t == "cold") && p.skill_tags.iter().any(|t| t == "attack"), "{:?}", p.skill_tags);
+        assert_eq!(p.equipped_for("Quarterstaves", "Blight Bane").map(|e| e.name.as_str()), Some("Blight Bane"));
+    }
+
+    #[test]
     fn rejects_non_pob_xml() {
         assert!(parse_build("<Outro/>", "x").is_err());
         assert!(parse_build("não é xml", "x").is_err());
@@ -363,8 +402,9 @@ Divine Life Flask
         std::fs::create_dir(dir.path().join("Liga")).unwrap();
         std::fs::write(dir.path().join("Liga").join("a.xml"), XML).unwrap();
         std::fs::write(dir.path().join("notas.txt"), "x").unwrap();
-        let repo = PobBuildRepository::new(Some(dir.path().to_path_buf()));
-        let list = repo.list().unwrap();
+        let repo = PobBuildRepository::new(Some(dir.path().to_path_buf()), None);
+        assert!(repo.list(GameVersion::Poe2).unwrap().is_empty());
+        let list = repo.list(GameVersion::Poe1).unwrap();
         let names: Vec<(&str, Option<&str>)> = list.iter().map(|b| (b.name.as_str(), b.folder.as_deref())).collect();
         assert_eq!(names, [("B", None), ("a", Some("Liga"))]);
         let loaded = repo.load(&list[0].path).unwrap();
@@ -377,9 +417,12 @@ Divine Life Flask
     #[ignore = "depende dos builds do PoB na máquina"]
     fn reads_local_builds() {
         let repo = PobBuildRepository::default();
-        for file in repo.list().unwrap() {
+        for (game, file) in [GameVersion::Poe1, GameVersion::Poe2]
+            .into_iter()
+            .flat_map(|g| repo.list(g).unwrap().into_iter().map(move |f| (g, f)))
+        {
             let b = repo.load(&file.path).unwrap_or_else(|e| panic!("{}: {e}", file.path));
-            let k = mirrorsight_gamedata::EmbeddedKnowledge::poe1();
+            let k = mirrorsight_gamedata::EmbeddedKnowledge::of(game);
             let summary = mirrorsight_domain::evaluation::BuildProfile::from_input(&b, k).summary();
             println!(
                 "{} → {:?} {:?} {:?} · {} item sets ({:?} ativo) · {} skill sets",

@@ -53,11 +53,18 @@
   /** `null` = ainda carregando; `undefined` = falhou. */
   let builds = $state<BuildFile[] | null | undefined>(null);
   $effect(() => {
+    const game = current.game;
+    let alive = true;
+    builds = null;
     void backend
-      .listPobBuilds()
-      .then((list) => (builds = list))
-      .catch(() => (builds = undefined));
+      .listPobBuilds(game)
+      .then((list) => alive && (builds = list))
+      .catch(() => alive && (builds = undefined));
+    return () => {
+      alive = false;
+    };
   });
+  const pobFolder = $derived(current.game === 'poe2' ? 'Path of Building (PoE2)' : 'Path of Building');
   /** Builds agrupados pela subpasta (raiz primeiro). */
   const buildGroups = $derived.by(() => {
     const groups = new Map<string, BuildFile[]>();
@@ -76,6 +83,7 @@
   /** Build a que `details` pertence (não reativo: só evita mostrar sets de outro build). */
   let detailsPath: string | null = null;
   $effect(() => {
+    const game = current.game;
     const path = current.build_path;
     const itemSet = current.build_item_set;
     const skillSet = current.build_skill_set;
@@ -88,7 +96,7 @@
     if (detailsPath !== path) details = null;
     let alive = true;
     void backend
-      .pobBuildDetails(path, itemSet, skillSet)
+      .pobBuildDetails(game, path, itemSet, skillSet)
       .then((d) => {
         if (!alive) return;
         details = d;
@@ -186,7 +194,7 @@
           {/if}
           {#if summary.needs_estimated}<span class="warn">{m.buildEstimated}</span>{/if}
         {/if}
-        {#if builds === undefined}<span class="err">{m.buildLoadError}</span>{:else if builds && builds.length === 0}<span>{m.buildEmpty}</span>{/if}
+        {#if builds === undefined}<span class="err">{m.buildLoadError}</span>{:else if builds && builds.length === 0}<span>{m.buildEmpty(pobFolder)}</span>{/if}
       </div>
     {/snippet}
     <select

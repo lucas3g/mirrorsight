@@ -7,7 +7,7 @@
   import { GROUP_PREVIEW } from './groups';
 
   /**
-   * Um grupo da listagem agrupada (PoE1): cabeçalho com selo, contagem e menor preço do grupo
+   * Um grupo da listagem agrupada: cabeçalho com selo, contagem e menor preço do grupo
    * (na moeda de exibição do usuário), e as linhas.
    *
    * Sem destaque `.best`/"MAIS BARATO" aqui, de propósito (design aprovado, prancheta 1): o

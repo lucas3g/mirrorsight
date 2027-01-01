@@ -41,7 +41,7 @@ Geschrieben in **Rust** (schnell, wenig Speicher, kein Electron) mit einer **Sve
 | 🧮 **Intelligente Schätzung** | Minimum, Median und Maximum plus eine Vertrauensanzeige je nach Anzahl der Angebote. |
 | 💡 **Preisvorschlag** | Perzentile *Kaufen* (p25), *Fair* (p50) und *Verkaufen* (p75), inklusive kopierbarer `~b/o`-Notiz. |
 | 🎛️ **Bearbeitbare Mod-Filter** | Mods an/aus, Tier (T1…T*n*) und Wertebereich sehen, Min/Max anpassen, Margen-Regler, Mods per Textsuche hinzufügen (inkl. Pseudo-Mods). |
-| 🧠 **Item-Bewertung (PoE 1)** | Jedes Angebot bekommt zwei unabhängige Bewertungen: **Upgrade** für deinen Build (Besser / Schlechter / Gleichwertig — verglichen wird die gesamte Stat-Kombination inklusive Resistenz-Cap und Attributanforderungen aus deinem Path-of-Building-Build) und **Item-Qualität** (0–100 nach Tiers, Rolls und Crafting-Potenzial; Uniques nach ihren echten Roll-Bereichen). Mods ohne ausreichende Daten gelten als *nicht eindeutig*, nie als perfekter Roll. Die Angebote sind nach Besser / Gleichwertig / Schlechter gruppiert, und das Augen-Symbol zeigt genau, welche Stats sich ändern. |
+| 🧠 **Item-Bewertung** | Jedes Angebot bekommt zwei unabhängige Bewertungen: **Upgrade** für deinen Build (Besser / Schlechter / Gleichwertig — verglichen wird die gesamte Stat-Kombination inklusive Resistenz-Cap und Attributanforderungen aus deinem Path-of-Building-Build) und **Item-Qualität** (0–100 nach Tiers, Rolls und Crafting-Potenzial; Uniques nach ihren echten Roll-Bereichen). Mods ohne ausreichende Daten gelten als *nicht eindeutig*, nie als perfekter Roll. Die Angebote sind nach Besser / Gleichwertig / Schlechter gruppiert, und das Augen-Symbol zeigt genau, welche Stats sich ändern. |
 | 💾 **Presets** | Lieblings-Filter pro Spiel speichern und wiederverwenden. |
 | 📊 **Verteilungsdiagramm** | Histogramm der Angebotspreise mit p25 / p50 / p75-Markierungen. |
 | 💰 **Bulk-Währung** | Währung und stapelbare Items werden über den Bulk-Tausch bewertet (Preis pro Stück, Bestand, Verkäufer). |
@@ -176,7 +176,7 @@ crates/domain          Entitäten, reine Regeln und Ports (Traits). Kein I/O.
 crates/parser          Ctrl+C / Ctrl+Alt+C-Text → Item (Mods mit Trade-API-Stats abgeglichen)
 crates/application     Use Cases (Preischeck, Item aus dem Spiel kopieren, Einstellungen, Ligen)
 crates/infrastructure  Adapter: Trade-API + Rate-Limiter, poe.ninja, Win32, Zwischenablage, Einstellungen, PoB-Builds
-crates/gamedata        eingebettete PoE-1-Wissensbasis (Uniques, Tiers, Basen, Gems) + Bewertungsregeln
+crates/gamedata        eingebettete Wissensbasis je Spiel (Uniques, Tiers, Basen, Gems) + Bewertungsregeln
 apps/desktop/src-tauri Composition Root, Commands, Hotkeys, Overlay, Tray
 apps/desktop/src       Svelte-5-UI; spricht nur über den `Backend`-Port mit dem Backend
                        (Adapter: echtes Tauri und eine Browser-Demo)
@@ -188,8 +188,8 @@ apps/desktop/src       Svelte-5-UI; spricht nur über den `Backend`-Port mit dem
   `node tools/stats/update-stats.mjs` → aktualisiert `crates/parser/data/stats-*.tsv`.
 - **Item-Wissensbasis** (Roll-Bereiche der Uniques, Varianten, Mod-Tiers, Basen, Gem-Tags) aus dem neuesten
   Path-of-Building-Release: `node tools/gamedata/update-gamedata.mjs` → aktualisiert `crates/gamedata/data/*.json`
-  (`--local "<PoB-Ordner>"` liest stattdessen eine lokale Installation). Gewichte, Synergien und Schwellen stehen in
-  `crates/gamedata/data/rules-poe1.json` und werden von Hand gepflegt. Danach `cargo test` ausführen.
+  (`--game poe1 --local "<PoB-Ordner>"` liest stattdessen eine lokale Installation). Gewichte, Synergien und Schwellen stehen in
+  `crates/gamedata/data/rules-<poe1|poe2>.json` und werden von Hand gepflegt. Danach `cargo test` ausführen.
 - **Währungs-Icons**: aus der lokalen Spielinstallation nach
   `apps/desktop/public/assets/currency/` extrahiert (PNG + `manifest.json`).
 

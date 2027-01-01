@@ -1,13 +1,15 @@
 //! Base de conhecimento do jogo (porta) e os tipos dos dados que ela entrega.
 //!
 //! Os dados vêm de um snapshot do Path of Building (ver `tools/gamedata`); as regras de peso,
-//! sinergia e limiares vêm de `rules-poe1.json`. Nada aqui é escrito para um item específico.
+//! sinergia e limiares vêm de `rules-<jogo>.json`. Nada aqui é escrito para um item específico.
 
 use std::collections::HashMap;
+use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 
 use crate::item::Influence;
+use crate::GameVersion;
 
 /// Faixa `(min, max)`.
 pub type Range = (f64, f64);
@@ -283,7 +285,7 @@ pub const fn influence_key(influence: Influence) -> &'static str {
     }
 }
 
-// ------------------------------------------------------------------ regras (rules-poe1.json)
+// ------------------------------------------------------------------ regras (rules-<jogo>.json)
 
 /// Tags atribuídas por palavra-chave do texto quando o stat não está na base de tiers.
 #[derive(Debug, Clone, PartialEq, Deserialize)]
@@ -387,6 +389,13 @@ pub struct Rules {
     /// Classes sem comparação de equipamento (mapas, contratos…).
     #[serde(default)]
     pub excluded_classes: Vec<String>,
+    /// A corrupção dá um encantamento (PoE2) em vez de um implícito (PoE1): a faixa dele vem
+    /// dos mods corrompidos.
+    #[serde(default)]
+    pub corruption_enchants: bool,
+    /// O jogo não tem bancada (PoE2): o mod crafted sai da mesma escada dos explícitos.
+    #[serde(default)]
+    pub crafted_uses_ladder: bool,
     pub thresholds: Thresholds,
     pub needs: NeedsRules,
     pub build: BuildRules,
@@ -418,6 +427,26 @@ pub trait GameKnowledge: Send + Sync {
     /// Tags de uma gema ("Fireball" → spell, fire, projectile…).
     fn gem_tags(&self, gem: &str) -> Option<&[String]>;
     fn rules(&self) -> &Rules;
+}
+
+/// A base de conhecimento de cada jogo: stats, bases, únicos e regras não se misturam.
+#[derive(Clone)]
+pub struct KnowledgeByGame {
+    poe1: Arc<dyn GameKnowledge>,
+    poe2: Arc<dyn GameKnowledge>,
+}
+
+impl KnowledgeByGame {
+    pub fn new(poe1: Arc<dyn GameKnowledge>, poe2: Arc<dyn GameKnowledge>) -> Self {
+        Self { poe1, poe2 }
+    }
+
+    pub fn of(&self, game: GameVersion) -> &Arc<dyn GameKnowledge> {
+        match game {
+            GameVersion::Poe1 => &self.poe1,
+            GameVersion::Poe2 => &self.poe2,
+        }
+    }
 }
 
 /// Referência estática (`&'static EmbeddedKnowledge`) também serve como base de conhecimento.

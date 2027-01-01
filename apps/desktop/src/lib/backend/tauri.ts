@@ -96,12 +96,12 @@ export class TauriBackend implements Backend {
     return invoke('delete_preset', { id });
   }
 
-  listPobBuilds(): Promise<BuildFile[]> {
-    return invoke<BuildFile[]>('list_pob_builds');
+  listPobBuilds(game: GameVersion): Promise<BuildFile[]> {
+    return invoke<BuildFile[]>('list_pob_builds', { game });
   }
 
-  pobBuildDetails(path: string, itemSet: string | null, skillSet: string | null): Promise<BuildDetails> {
-    return invoke<BuildDetails>('pob_build_details', { path, itemSet, skillSet });
+  pobBuildDetails(game: GameVersion, path: string, itemSet: string | null, skillSet: string | null): Promise<BuildDetails> {
+    return invoke<BuildDetails>('pob_build_details', { game, path, itemSet, skillSet });
   }
 
   windowRole(): WindowRole {

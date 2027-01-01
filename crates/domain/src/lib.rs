@@ -12,6 +12,7 @@ pub mod game;
 pub mod history;
 pub mod hotkey;
 pub mod item;
+pub mod item_class;
 pub mod log_event;
 pub mod ports;
 pub mod presets;
